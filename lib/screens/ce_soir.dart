@@ -114,7 +114,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
   }
 
   Future<void> _valider(EtatJeu etat) async {
-    final gagnees = await etat.validerSeance(_carte, pronostic: _pronostic, note: _note, verdict: _verdict.text.trim());
+    final gagnees = await etat.validerSeance(_carte, pronostic: _pronostic, note: _note, verdict: _verdict.text.trim(), carteJouee: true);
     if (!mounted) return;
     await celebrer(context);
     if (!mounted) return;
@@ -707,7 +707,11 @@ class _SouciVerification extends StatelessWidget {
           Text(message, style: AuraTexte.corps(14)),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            Pastille(libelle: 'Réessayer', choisie: false, onTap: () => PorteeEtat.lire(context).verifierSeances()),
+            Pastille(
+              libelle: PorteeEtat.of(context).verificationEnCours ? 'Je vérifie…' : 'Réessayer',
+              choisie: false,
+              onTap: () => PorteeEtat.lire(context).verifierSeances(),
+            ),
             Pastille(
               libelle: 'Ouvrir les Réglages',
               choisie: false,

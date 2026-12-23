@@ -343,6 +343,8 @@ void main() {
   });
 
   group('R68 Le film vu se valide tout seul', () {
+    setUp(() => EtatJeu.attenteReseau = Duration.zero);
+    tearDown(() => EtatJeu.attenteReseau = const Duration(seconds: 4));
     const brancher = <String, Object>{'mode': 'vjod', 'jf_adresse': 'https://srv/jellyfin', 'jf_utilisateur': 'u1', 'jf_jeton': 'j'};
     String plusTard([int heures = 2]) => DateTime.now().add(Duration(hours: heures)).toUtc().toIso8601String();
     CarteDefi horsServeur(int tmdb) => CarteDefi(
@@ -426,6 +428,43 @@ void main() {
       expect(e.soucisVerification, contains('500'));
     });
 
+    test('R68 reconnexion pendant une vérification : l\'ancien refus est ignoré, on revérifie', () async {
+      final e = await _etat(brancher);
+      await e.commencerSeance(horsServeur(603), pronostic: 4);
+      var appels = 0;
+      late final MockClient client;
+      client = MockClient((_) async {
+        if (++appels > 1) return http.Response(jsonEncode({'Items': [vu(603, plusTard())]}), 200);
+        await e.reglerVjod(actif: true, c: ConnexionJellyfin(adresse: 'https://srv/jellyfin', utilisateurId: 'u1', jeton: 'neuf$appels'));
+        await e.verifierSeances(client: client);
+        return http.Response('', 401);
+      });
+      expect(await e.verifierSeances(client: client), 1);
+      expect(e.soucisVerification, isNull);
+    });
+
+    test('R68 un ancien souci ne revient pas avec la carte suivante ; rien en démonstration', () async {
+      final e = await _etat(brancher);
+      await e.commencerSeance(horsServeur(603), pronostic: 4);
+      await e.verifierSeances(client: MockClient((_) async => http.Response('', 401)));
+      await e.validerEnCours(e.enCours.single, note: 4);
+      await e.commencerSeance(horsServeur(604), pronostic: 4);
+      expect(e.soucisVerification, isNull);
+      await e.reglerVjod(actif: false, c: e.connexion);
+      expect(await e.verifierSeances(client: MockClient((_) async => fail('aucun appel en démonstration'))), 0);
+    });
+
+    test('R68 réseau pas encore revenu au réveil : un second essai avant de le dire', () async {
+      final e = await _etat(brancher);
+      await e.commencerSeance(horsServeur(603), pronostic: 4);
+      var appels = 0;
+      final client = MockClient((_) async => ++appels == 1
+          ? throw http.ClientException('pas encore de Wi-Fi')
+          : http.Response(jsonEncode({'Items': [vu(603, plusTard())]}), 200));
+      expect(await e.verifierSeances(client: client), 1);
+      expect(e.soucisVerification, isNull);
+    });
+
     test('R68 validé à la main pendant la vérification : un seul billet', () async {
       final e = await _etat(brancher);
       await e.commencerSeance(horsServeur(603), pronostic: 4);
@@ -438,12 +477,53 @@ void main() {
     });
   });
 
+  test('R68 la note de VJOD ou de la notification rejoint le billet créé tout seul', () async {
+    for (final parVjod in [true, false]) {
+      final e = await _etat();
+      await e.commencerSeance(_carte('a', cases: 1), pronostic: 4);
+      await e.validerEnCours(e.enCours.single, auto: true);
+      if (parVjod) {
+        await e.appliquerDepuisVjod(note: jsonEncode({'film': 'a', 'note': 5, 'quand': DateTime.now().toIso8601String()}));
+      } else {
+        await e.repondreRappel('a', 5);
+      }
+      expect(e.billets.single.note, 5);
+      // L'écran « Alors, ce film ? » était resté ouvert : pas de second billet, la note reste.
+      await e.validerSeance(_carte('a', cases: 1), pronostic: 4, carteJouee: true);
+      expect(e.billets.single.note, 5);
+      expect((await _etatDepuis(e)).billets.single.filmId, 'a');
+    }
+  });
+
+  test('R68 deux appuis rapides, ou « Valider » pendant la création : un seul billet', () async {
+    final e = await _etat();
+    await e.commencerSeance(_carte('a', cases: 1), pronostic: 4);
+    final s = e.enCours.single;
+    final gains = await Future.wait([
+      e.validerEnCours(s, auto: true),
+      e.validerEnCours(s, note: 3),
+      e.validerSeance(_carte('a', cases: 1), pronostic: 4, note: 5, carteJouee: true),
+    ]);
+    expect(gains, [1, 1, 1]);
+    expect(e.billets.single.note, 5);
+  });
+
+  test('R68 une carte jouée dans VJOD ne se rejoue pas si le serveur la renvoie', () async {
+    final e = await _etat();
+    await e.preparerCartesVjod((_) async => [for (var i = 0; i < 12; i++) _film('$i')]);
+    final joue = jsonEncode({'jour': PontVjod.jourDe(DateTime.now()), 'index': 0, 'quand': DateTime.now().toIso8601String()});
+    expect(await e.appliquerDepuisVjod(joue: joue), isTrue);
+    await e.validerEnCours(e.enCours.single, note: 4);
+    expect(await e.appliquerDepuisVjod(joue: joue), isFalse);
+    expect(e.enCours, isEmpty);
+  });
+
   test('R68 billet créé tout seul au retour de VJOD : « Valider » le complète, sans doublon', () async {
     final e = await _etat();
     await e.commencerSeance(_carte('a', cases: 1), pronostic: 4);
     await e.validerEnCours(e.enCours.single, auto: true);
     final position = e.position;
-    expect(await e.validerSeance(_carte('a', cases: 1), pronostic: 4, note: 5, verdict: 'Superbe'), 1);
+    expect(await e.validerSeance(_carte('a', cases: 1), pronostic: 4, note: 5, verdict: 'Superbe', carteJouee: true), 1);
     expect(e.billets, hasLength(1));
     expect(e.billets.single.note, 5);
     expect(e.billets.single.verdict, 'Superbe');
