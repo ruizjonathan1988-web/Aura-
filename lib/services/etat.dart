@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/modeles.dart';
@@ -85,13 +86,13 @@ class Billet {
   /// Vrai quand la séance est arrivée sur le serveur des ligues.
   final bool envoye;
 
-  Billet copie({int? note, bool? envoye}) => Billet(
+  Billet copie({int? note, String? verdict, bool? envoye}) => Billet(
         titre: titre,
         type: type,
         pronostic: pronostic,
         cases: cases,
         date: date,
-        verdict: verdict,
+        verdict: verdict ?? this.verdict,
         note: note ?? this.note,
         auto: auto,
         envoye: envoye ?? this.envoye,
@@ -173,6 +174,11 @@ class SeanceEnCours {
   /// Vrai si le film vient de la bibliothèque Jellyfin : on peut alors
   /// demander au serveur s'il a été vu.
   final bool jellyfin;
+
+  /// Le numéro TMDB d'un film joué hors du serveur (« tmdb:603 ») : c'est par
+  /// lui qu'on le reconnaît une fois arrivé dans la bibliothèque.
+  int? get tmdb => filmId.startsWith('tmdb:') ? int.tryParse(filmId.substring(5)) : null;
+
   final String type;
   final int cases;
   final int pronostic;
@@ -483,6 +489,7 @@ class EtatJeu extends ChangeNotifier {
   Future<void> reglerVjod({required bool actif, required ConnexionJellyfin c}) async {
     mode = actif ? ModeJeu.vjod : ModeJeu.demo;
     connexion = c;
+    _souci = null;
     await _prefs.setString('mode', actif ? 'vjod' : 'demo');
     await _prefs.setString('jf_adresse', c.adresse.trim());
     await _prefs.setString('jf_utilisateur', c.utilisateurId.trim());
@@ -493,6 +500,15 @@ class EtatJeu extends ChangeNotifier {
   /// Valide une séance et avance le pion, dans la limite de 3 cases par jour.
   /// Renvoie le nombre de cases réellement gagnées.
   Future<int> validerSeance(CarteDefi carte, {required int pronostic, int? note, String verdict = ''}) async {
+    // Au retour de VJOD, le billet a pu se créer tout seul pendant que l'écran
+    // « Alors, ce film ? » attendait : on le complète, on n'en ajoute pas un second.
+    final dejaFait = enCours.any((s) => s.filmId == carte.film.id)
+        ? null
+        : billets.where((b) => b.aNoter && b.titre == carte.film.titre && b.annee == carte.film.annee && DateTime.now().difference(b.date).inDays < 7).firstOrNull;
+    if (dejaFait != null) {
+      await noterBillet(dejaFait, note, verdict: verdict);
+      return dejaFait.cases;
+    }
     enCours = enCours.where((s) => s.filmId != carte.film.id).toList();
     await _sauverEnCours();
     return _ajouterBillet(
@@ -1253,28 +1269,64 @@ class EtatJeu extends ChangeNotifier {
   /// Demande à Jellyfin si les films en attente ont été vus. Ceux qui l'ont
   /// été deviennent des billets, sans rien demander au joueur.
   /// Renvoie le nombre de billets créés.
-  Future<int> verifierSeances() async {
+  ///
+  /// Un film joué hors du serveur (R68) est cherché par son numéro TMDB parmi
+  /// les films vus : il a pu arriver dans la bibliothèque depuis. Si le serveur
+  /// refuse ou ne répond pas, [soucisVerification] le dit.
+  Future<int> verifierSeances({http.Client? client}) async {
     final c = connexion;
     if (!c.complete || _verification) return 0;
     _verification = true;
     var crees = 0;
-    try {
-      final jellyfin = SourceJellyfin(c);
-      for (final s in [...enCours.where((s) => s.jellyfin)]) {
-        final vu = await jellyfin.vuDepuis(s.filmId, s.debut);
-        if (vu != null) {
-          await validerEnCours(s, vuLe: vu, auto: true);
-          crees++;
-        }
+    ErreurSource? souci;
+    final jellyfin = SourceJellyfin(c, client: client);
+
+    // Un film qui pose problème n'empêche pas de vérifier les autres.
+    Future<T?> demander<T>(Future<T> Function() question) async {
+      try {
+        return await question();
+      } on ErreurSource catch (e) {
+        souci ??= e;
+      } catch (_) {
+        souci ??= const ErreurSource('Ta bibliothèque VJOD ne répond pas : je ne peux pas voir si tu as regardé ton film.');
       }
-    } catch (_) {
-      // Serveur injoignable : on réessaiera à la prochaine ouverture.
+      return null;
+    }
+
+    try {
+      final horsServeur = enCours.any((s) => s.tmdb != null);
+      final (vus, dates) = await (
+        demander(() async => horsServeur ? await jellyfin.vusRecemment() : const <int, DateTime>{}),
+        Future.wait([
+          for (final s in enCours.where((s) => s.jellyfin))
+            demander(() => jellyfin.vuDepuis(s.filmId, s.debut)).then((vu) => (s.filmId, vu)),
+        ]),
+      ).wait;
+      final parFilm = {for (final (id, vu) in dates) id: vu};
+      for (final s in [...enCours]) {
+        final vu = s.tmdb == null ? parFilm[s.filmId] : SourceJellyfin.apresLaCarte(vus?[s.tmdb], s.debut);
+        // Le joueur a pu valider ou abandonner pendant la vérification.
+        if (vu == null || !enCours.any((x) => x.filmId == s.filmId && x.debut == s.debut)) continue;
+        await validerEnCours(s, vuLe: vu, auto: true);
+        crees++;
+      }
     } finally {
       _verification = false;
+    }
+    final message = souci?.message;
+    if (message != _souci) {
+      _souci = message;
+      notifyListeners();
     }
     await synchroniserVjod();
     return crees;
   }
+
+  String? _souci;
+
+  /// Pourquoi la dernière vérification a échoué, tant qu'une carte attend que
+  /// le serveur dise si le film a été vu ; sinon null.
+  String? get soucisVerification => mode == ModeJeu.vjod && enCours.any((s) => s.jellyfin || s.tmdb != null) ? _souci : null;
 
   // Le pont avec VJOD (R46).
 
@@ -1393,11 +1445,11 @@ class EtatJeu extends ChangeNotifier {
   }
 
   /// La note donnée en un geste après coup. Pop a son mot à dire.
-  Future<void> noterBillet(Billet b, int note) async {
+  Future<void> noterBillet(Billet b, int? note, {String verdict = ''}) async {
     final i = billets.indexOf(b);
     if (i < 0) return;
-    billets[i] = b.copie(note: note);
-    _direPop([Pop.surPronostic(pronostic: b.pronostic, note: note, graine: billets.length)]);
+    billets[i] = b.copie(note: note, verdict: verdict.isEmpty ? null : verdict);
+    if (note != null) _direPop([Pop.surPronostic(pronostic: b.pronostic, note: note, graine: billets.length)]);
     await _sauverBillets();
     notifyListeners();
     synchroniser();

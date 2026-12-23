@@ -3,6 +3,7 @@
 // (Un débordement de mise en page fait échouer le test.)
 
 import 'package:aura/app.dart';
+import 'package:aura/models/modeles.dart';
 import 'package:aura/screens/revelation.dart';
 import 'package:aura/services/affiche.dart';
 import 'package:aura/services/etat.dart';
@@ -12,6 +13,8 @@ import 'package:aura/widgets/aura_widgets.dart';
 import 'package:aura/services/premier_soir.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Future<EtatJeu> _etat([Map<String, Object> valeurs = const {}]) async {
@@ -43,6 +46,32 @@ void _taille(WidgetTester t, Size logique, double densite) {
 void main() {
   for (final (nom, taille, densite) in [('téléphone', const Size(390, 844), 3.0), ('télé', const Size(960, 540), 2.0)]) {
     group('Sur $nom', () {
+      testWidgets('R68 connexion refusée : Ce soir le dit et mène aux Réglages', (t) async {
+        _taille(t, taille, densite);
+        final etat = await _etat({'accueil_fait': true, 'mode': 'vjod', 'jf_adresse': 'https://srv/jellyfin', 'jf_utilisateur': 'u1', 'jf_jeton': 'j'});
+        await etat.commencerSeance(
+          const CarteDefi(
+            type: TypeCarte.retro,
+            defi: 'Défi',
+            indice: '',
+            cases: 1,
+            joker: '',
+            film: Film(id: 'tmdb:603', titre: 'Matrix', tmdbId: 603, source: SourceFilm.catalogueVjod),
+            bulleDePop: '',
+          ),
+          pronostic: 4,
+        );
+        await etat.verifierSeances(client: MockClient((_) async => http.Response('', 401)));
+        await t.pumpWidget(AuraApp(etat: etat));
+        await _patienter(t);
+        await _toucher(t, find.text('ENTRER DANS LA SALLE'));
+        await _patienter(t);
+        expect(find.textContaining('Reconnecte-toi'), findsOneWidget);
+        await _toucher(t, find.text('Ouvrir les Réglages'));
+        expect(find.text('RÉGLAGES'), findsWidgets);
+        expect(t.takeException(), isNull);
+      });
+
       testWidgets('ouverture, premier soir passé, puis tous les onglets', (t) async {
         _taille(t, taille, densite);
         final etat = await _etat();
