@@ -343,62 +343,6 @@ void main() {
     });
   });
 
-  test('R48 un titre proposé n\'est « vu » que si c\'est bien lui, pas le premier film du serveur', () async {
-    const connexion = ConnexionJellyfin(adresse: 'https://srv/jellyfin', utilisateurId: 'u1', jeton: 'j');
-    Proposition p(String id, {int? tmdb, String? jellyfin, bool serie = false, int? annee = 1999}) => Proposition(
-        id: id, de: 'x', deNom: 'Léa', pourNom: 'Jon', filmCle: id, titre: id, annee: annee, tmdb: tmdb, jellyfin: jellyfin, serie: serie, creeLe: DateTime(2026, 11, 6));
-    Map<String, Object> item(String id, String type, int tmdb, {bool vu = true}) =>
-        {'Id': id, 'Type': type, 'ProviderIds': {'Tmdb': '$tmdb'}, 'UserData': {'Played': vu}};
-    final appels = <Uri>[];
-    // Comme Jellyfin : les filtres inconnus sont ignorés, « Ids » est respecté.
-    final client = MockClient((r) async {
-      appels.add(r.url);
-      final q = r.url.queryParameters;
-      final tout = [item('aa-1', 'Movie', 1), item('bb2', 'Series', 603), item('cc3', 'Movie', 604), item('cc4', 'Movie', 604, vu: false), item('dd4', 'Movie', 605, vu: false)];
-      final ids = q['Ids']?.split(',');
-      return http.Response(jsonEncode({'Items': ids == null ? tout : tout.where((i) => ids.contains(i['Id'])).toList()}), 200);
-    });
-    final d = await ServiceAura.donneesJellyfin(
-      connexion,
-      [p('absent', tmdb: 603), p('serie', tmdb: 603, serie: true), p('vu', tmdb: 604), p('pas vu', tmdb: 605), p('direct', jellyfin: 'aa1'), p('id exact', jellyfin: 'aa-1'), p('autre serveur', tmdb: 604, jellyfin: 'zz9')],
-      client: client,
-    );
-    expect(d.keys, unorderedEquals(['serie', 'vu', 'pas vu', 'direct', 'id exact', 'autre serveur']));
-    expect(d['vu']!['Played'], isTrue, reason: 'en deux versions, celle qui a été vue compte');
-    expect(d['pas vu']!['Played'], isFalse);
-    expect(appels, hasLength(2), reason: 'deux questions au plus, quel que soit le nombre de propositions');
-    expect(appels.last.queryParameters['Years'], '1998,1999,2000');
-    expect(appels.any((a) => a.queryParameters.containsKey('AnyProviderIdEquals')), isFalse);
-
-    expect(appels.every((a) => a.queryParameters['Fields']!.contains('RecursiveItemCount')), isTrue, reason: 'sans lui, une série entamée passe inaperçue');
-
-    appels.clear();
-    await ServiceAura.donneesJellyfin(connexion, [p('sans année', tmdb: 604, annee: null), p('daté', tmdb: 605)], client: client);
-    expect(appels.map((a) => a.queryParameters['Years']), ['1998,1999,2000', null]);
-    expect(appels.first.queryParameters['IncludeItemTypes'], 'Movie', reason: 'pas de séries si on n\'en cherche pas');
-
-    // Séries et doublons.
-    final u = await ServiceAura.donneesJellyfin(
-      connexion,
-      [p('entamée', tmdb: 1, serie: true), p('vide', tmdb: 2, serie: true), p('double', tmdb: 3)],
-      client: MockClient((_) async => http.Response(
-          jsonEncode({
-            'Items': [
-              {'Type': 'Series', 'RecursiveItemCount': 10, 'ProviderIds': {'Tmdb': '1'}, 'UserData': {'Played': false, 'UnplayedItemCount': 7, 'PlayedPercentage': 30.0}},
-              {'Type': 'Series', 'RecursiveItemCount': 0, 'ProviderIds': {'Tmdb': '2'}, 'UserData': {'Played': true, 'UnplayedItemCount': 0}},
-              {'Type': 'Movie', 'ProviderIds': {'Tmdb': '3'}, 'UserData': {'Played': false, 'PlayCount': 1, 'IsFavorite': true}},
-              {'Type': 'Movie', 'ProviderIds': {'Tmdb': '3'}, 'UserData': {'Played': false, 'PlayCount': 0, 'IsFavorite': false}},
-            ]
-          }),
-          200)),
-    );
-    final t = DateTime.utc(2026, 11, 6, 22);
-    expect(majDepuisJellyfin(u['entamée'], p('entamée', serie: true), t)?.keys, ['vu_le']);
-    expect(majDepuisJellyfin(u['vide'], p('vide', serie: true), t), isNull);
-    expect(majDepuisJellyfin(u['double'], p('double'), t)?.keys, ['vu_le', 'aime']);
-    expect(await ServiceAura.donneesJellyfin(connexion, [p('vu', tmdb: 604)], client: MockClient((_) async => http.Response('', 500))), isEmpty);
-  });
-
   group('R10 Tout se joue à la télécommande', () {
     test('R10 au-delà de 900 points de large, Aura se comporte en appli de télé (champs de texte remplacés)', () {
       expect(estLargeurTele(390), isFalse);
@@ -3125,6 +3069,62 @@ void main() {
     expect(find.textContaining('REJOINDRE LA PARTIE'), findsNothing);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 2));
+  });
+
+  test('R48 un titre proposé n\'est « vu » que si c\'est bien lui, pas le premier film du serveur', () async {
+    const connexion = ConnexionJellyfin(adresse: 'https://srv/jellyfin', utilisateurId: 'u1', jeton: 'j');
+    Proposition p(String id, {int? tmdb, String? jellyfin, bool serie = false, int? annee = 1999}) => Proposition(
+        id: id, de: 'x', deNom: 'Léa', pourNom: 'Jon', filmCle: id, titre: id, annee: annee, tmdb: tmdb, jellyfin: jellyfin, serie: serie, creeLe: DateTime(2026, 11, 6));
+    Map<String, Object> item(String id, String type, int tmdb, {bool vu = true}) =>
+        {'Id': id, 'Type': type, 'ProviderIds': {'Tmdb': '$tmdb'}, 'UserData': {'Played': vu}};
+    final appels = <Uri>[];
+    // Comme Jellyfin : les filtres inconnus sont ignorés, « Ids » est respecté.
+    final client = MockClient((r) async {
+      appels.add(r.url);
+      final q = r.url.queryParameters;
+      final tout = [item('aa-1', 'Movie', 1), item('bb2', 'Series', 603), item('cc3', 'Movie', 604), item('cc4', 'Movie', 604, vu: false), item('dd4', 'Movie', 605, vu: false)];
+      final ids = q['Ids']?.split(',');
+      return http.Response(jsonEncode({'Items': ids == null ? tout : tout.where((i) => ids.contains(i['Id'])).toList()}), 200);
+    });
+    final d = await ServiceAura.donneesJellyfin(
+      connexion,
+      [p('absent', tmdb: 603), p('serie', tmdb: 603, serie: true), p('vu', tmdb: 604), p('pas vu', tmdb: 605), p('direct', jellyfin: 'aa1'), p('id exact', jellyfin: 'aa-1'), p('autre serveur', tmdb: 604, jellyfin: 'zz9')],
+      client: client,
+    );
+    expect(d.keys, unorderedEquals(['serie', 'vu', 'pas vu', 'direct', 'id exact', 'autre serveur']));
+    expect(d['vu']!['Played'], isTrue, reason: 'en deux versions, celle qui a été vue compte');
+    expect(d['pas vu']!['Played'], isFalse);
+    expect(appels, hasLength(2), reason: 'deux questions au plus, quel que soit le nombre de propositions');
+    expect(appels.last.queryParameters['Years'], '1998,1999,2000');
+    expect(appels.any((a) => a.queryParameters.containsKey('AnyProviderIdEquals')), isFalse);
+
+    expect(appels.every((a) => a.queryParameters['Fields']!.contains('RecursiveItemCount')), isTrue, reason: 'sans lui, une série entamée passe inaperçue');
+
+    appels.clear();
+    await ServiceAura.donneesJellyfin(connexion, [p('sans année', tmdb: 604, annee: null), p('daté', tmdb: 605)], client: client);
+    expect(appels.map((a) => a.queryParameters['Years']), ['1998,1999,2000', null]);
+    expect(appels.first.queryParameters['IncludeItemTypes'], 'Movie', reason: 'pas de séries si on n\'en cherche pas');
+
+    // Séries et doublons.
+    final u = await ServiceAura.donneesJellyfin(
+      connexion,
+      [p('entamée', tmdb: 1, serie: true), p('vide', tmdb: 2, serie: true), p('double', tmdb: 3)],
+      client: MockClient((_) async => http.Response(
+          jsonEncode({
+            'Items': [
+              {'Type': 'Series', 'RecursiveItemCount': 10, 'ProviderIds': {'Tmdb': '1'}, 'UserData': {'Played': false, 'UnplayedItemCount': 7, 'PlayedPercentage': 30.0}},
+              {'Type': 'Series', 'RecursiveItemCount': 0, 'ProviderIds': {'Tmdb': '2'}, 'UserData': {'Played': true, 'UnplayedItemCount': 0}},
+              {'Type': 'Movie', 'ProviderIds': {'Tmdb': '3'}, 'UserData': {'Played': false, 'PlayCount': 1, 'IsFavorite': true}},
+              {'Type': 'Movie', 'ProviderIds': {'Tmdb': '3'}, 'UserData': {'Played': false, 'PlayCount': 0, 'IsFavorite': false}},
+            ]
+          }),
+          200)),
+    );
+    final t = DateTime.utc(2026, 11, 6, 22);
+    expect(majDepuisJellyfin(u['entamée'], p('entamée', serie: true), t)?.keys, ['vu_le']);
+    expect(majDepuisJellyfin(u['vide'], p('vide', serie: true), t), isNull);
+    expect(majDepuisJellyfin(u['double'], p('double'), t)?.keys, ['vu_le', 'aime']);
+    expect(await ServiceAura.donneesJellyfin(connexion, [p('vu', tmdb: 604)], client: MockClient((_) async => http.Response('', 500))), isEmpty);
   });
 }
 
