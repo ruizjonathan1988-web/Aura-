@@ -282,7 +282,6 @@ Jon trouvait qu'il y avait trop de choses (« Bosse vraiment l'ux. Y a-t-il trop
 La priorité est la rétention : d'abord colmater les fuites, ensuite l'effet « jamais vu ».
 
 1. Vérifier l'APK sur la box et le téléphone, et la validation automatique (R68) avec un vrai film : un de la bibliothèque, et un demandé depuis Aura puis regardé.
-   À corriger ensuite : `ServiceAura.verifierJellyfin` cherche un film proposé avec `AnyProviderIdEquals`, que Jellyfin ne connaît pas et ignore ; il lit donc un film au hasard et peut marquer « vu » à tort une proposition hors serveur.
 2. Vérifier le premier soir sur la box (focus aux flèches à chaque question, animation de la boîte, Bluff avec un vrai synopsis Jellyfin en français).
 3. Pop bluffe : fait (Bluff de la semaine sur l'Affiche). Carte des genres faite.
 4. Revenir après une pause : fait (carte de rattrapage, série en semaines avec pauses gratuites).
