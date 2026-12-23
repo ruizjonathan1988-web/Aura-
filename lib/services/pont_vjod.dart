@@ -143,7 +143,7 @@ class ServicePontVjod {
   /// Les préférences entières (pour les réécrire sans rien perdre), ou un
   /// objet neuf quand il n'y en a pas encore.
   Future<Map<String, dynamic>> lire() async {
-    final rep = await _client.get(_uri, headers: connexion.entetes);
+    final rep = await _client.get(_uri, headers: connexion.entetes).timeout(SourceJellyfin.delai);
     if (rep.statusCode != 200) return {'Id': PontVjod.prefsId, 'Client': PontVjod.client, 'CustomPrefs': <String, String>{}};
     final j = jsonDecode(utf8.decode(rep.bodyBytes));
     return j is Map<String, dynamic> ? j : {'Id': PontVjod.prefsId, 'CustomPrefs': <String, String>{}};
@@ -157,7 +157,7 @@ class ServicePontVjod {
   /// Réécrit les préférences avec [prefs] à la place des anciennes.
   Future<bool> ecrire(Map<String, dynamic> tout, Map<String, String> prefs) async {
     final corps = {...tout, 'Id': PontVjod.prefsId, 'Client': PontVjod.client, 'CustomPrefs': prefs};
-    final rep = await _client.post(_uri, headers: {...connexion.entetes, 'Content-Type': 'application/json'}, body: jsonEncode(corps));
+    final rep = await _client.post(_uri, headers: {...connexion.entetes, 'Content-Type': 'application/json'}, body: jsonEncode(corps)).timeout(SourceJellyfin.delai);
     return rep.statusCode >= 200 && rep.statusCode < 300;
   }
 }

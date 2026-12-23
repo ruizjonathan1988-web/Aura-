@@ -114,7 +114,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
   }
 
   Future<void> _valider(EtatJeu etat) async {
-    final gagnees = await etat.validerSeance(_carte, pronostic: _pronostic, note: _note, verdict: _verdict.text.trim());
+    final gagnees = await etat.validerSeance(_carte, pronostic: _pronostic, note: _note, verdict: _verdict.text.trim(), carteJouee: true);
     if (!mounted) return;
     await celebrer(context);
     if (!mounted) return;
@@ -171,6 +171,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
         _ANoter(billet: etat.billetANoter!)
       else if (etat.enCoursAVoir.isNotEmpty)
         _AlorsCeFilm(seance: etat.enCoursAVoir.first),
+      if (etat.soucisVerification != null) _SouciVerification(message: etat.soucisVerification!),
     ];
     final generique = etat.generiqueAVoir;
     final haut = <Widget>[
@@ -692,6 +693,33 @@ class _AlorsCeFilm extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Le serveur refuse ou ne répond pas : Aura le dit, au lieu de laisser
+/// attendre un billet qui ne viendra pas (R68).
+class _SouciVerification extends StatelessWidget {
+  const _SouciVerification({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Panneau(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(message, style: AuraTexte.corps(14)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            Pastille(
+              libelle: PorteeEtat.of(context).verificationEnCours ? 'Je vérifie…' : 'Réessayer',
+              choisie: false,
+              onTap: () => PorteeEtat.lire(context).verifierSeances(),
+            ),
+            Pastille(
+              libelle: 'Ouvrir les Réglages',
+              choisie: false,
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReglagesEcran())),
+            ),
+          ]),
+        ]),
+      );
 }
 
 /// Cinq étoiles à toucher (ou à atteindre aux flèches) : la note en un geste.
