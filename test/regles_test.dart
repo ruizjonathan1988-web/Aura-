@@ -454,6 +454,17 @@ void main() {
       expect(await e.verifierSeances(client: MockClient((_) async => fail('aucun appel en démonstration'))), 0);
     });
 
+    test('R68 passage en démonstration pendant une vérification : aucun billet', () async {
+      final e = await _etat(brancher);
+      await e.commencerSeance(horsServeur(603), pronostic: 4);
+      final client = MockClient((_) async {
+        await e.reglerVjod(actif: false, c: e.connexion);
+        return http.Response(jsonEncode({'Items': [vu(603, plusTard())]}), 200);
+      });
+      expect(await e.verifierSeances(client: client), 0);
+      expect(e.billets, isEmpty);
+    });
+
     test('R68 réseau pas encore revenu au réveil : un second essai avant de le dire', () async {
       final e = await _etat(brancher);
       await e.commencerSeance(horsServeur(603), pronostic: 4);
@@ -506,6 +517,22 @@ void main() {
     ]);
     expect(gains, [1, 1, 1]);
     expect(e.billets.single.note, 5);
+  });
+
+  test('R68 une note donnée pendant la création du billet n\'est pas perdue', () async {
+    for (final notifie in [true, false]) {
+      final e = await _etat();
+      await e.commencerSeance(_carte('a', cases: 1), pronostic: 4);
+      final s = e.enCours.single;
+      await Future.wait<Object?>([e.validerEnCours(s, auto: true), notifie ? e.repondreRappel('a', 2) : e.validerEnCours(s, note: 2)]);
+      expect(e.billets.single.note, 2);
+    }
+  });
+
+  test('R68 « J\'ai vu » de l\'Affiche, touché deux fois : un seul billet', () async {
+    final e = await _etat();
+    await Future.wait([e.validerSeance(_carte('a'), pronostic: 3), e.validerSeance(_carte('a'), pronostic: 3)]);
+    expect(e.billets, hasLength(1));
   });
 
   test('R68 une carte jouée dans VJOD ne se rejoue pas si le serveur la renvoie', () async {

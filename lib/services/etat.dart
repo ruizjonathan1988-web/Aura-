@@ -519,6 +519,8 @@ class EtatJeu extends ChangeNotifier {
         return fait.cases;
       }
     }
+    // Double appui : le billet est déjà en route.
+    if (_billetsEnCours[carte.film.id] case final enRoute?) return enRoute;
     return _unSeul(carte.film.id, () => _validerCarte(carte, pronostic: pronostic, note: note, verdict: verdict));
   }
 
@@ -534,6 +536,15 @@ class EtatJeu extends ChangeNotifier {
     } finally {
       if (identical(_billetsEnCours[filmId], f)) _billetsEnCours.remove(filmId);
     }
+  }
+
+  /// Le billet s'est créé tout seul juste avant (ou se crée en ce moment) : la
+  /// [note] qui arrive le complète, s'il n'en a pas. Renvoie ses cases.
+  Future<int?> _noterBilletRecent(String filmId, int? note) async {
+    await _billetsEnCours[filmId];
+    final b = _billetRecent(filmId);
+    if (b != null && b.aNoter && note != null) await noterBillet(b, note);
+    return b?.cases;
   }
 
   /// Le dernier billet de ce film, s'il a moins de 7 jours.
@@ -792,7 +803,7 @@ class EtatJeu extends ChangeNotifier {
   /// « Alors, ce film ? » : une note, et le billet est validé.
   Future<int> validerEnCours(SeanceEnCours s, {int? note, DateTime? vuLe, bool auto = false}) async {
     // Deux appuis rapides, ou un billet déjà créé tout seul : un seul compte.
-    if (!enCours.any((x) => x.filmId == s.filmId && x.debut == s.debut)) return await _billetsEnCours[s.filmId] ?? 0;
+    if (!enCours.any((x) => x.filmId == s.filmId && x.debut == s.debut)) return await _noterBilletRecent(s.filmId, note) ?? 0;
     return _unSeul(s.filmId, () => _validerAttente(s, note: note, vuLe: vuLe, auto: auto));
   }
 
@@ -1361,7 +1372,7 @@ class EtatJeu extends ChangeNotifier {
       final parFilm = {for (final (id, vu) in dates) id: vu};
       for (final s in [...enCours]) {
         // Reconnecté entre-temps, peut-être à un autre compte : on refera tout.
-        if (!identical(c, connexion)) break;
+        if (!identical(c, connexion) || mode != ModeJeu.vjod) break;
         final vu = s.tmdb == null ? parFilm[s.filmId] : SourceJellyfin.apresLaCarte(vus?[s.tmdb], s.debut);
         // Le joueur a pu valider ou abandonner pendant la vérification.
         if (vu == null || !enCours.any((x) => x.filmId == s.filmId && x.debut == s.debut)) continue;
@@ -1371,16 +1382,16 @@ class EtatJeu extends ChangeNotifier {
     } finally {
       _verification = false;
     }
-    final message = identical(c, connexion) ? souci?.message : null;
+    final message = identical(c, connexion) && mode == ModeJeu.vjod ? souci?.message : null;
     if (message != null || _souci != null) {
       _souci = message;
       notifyListeners();
     }
-    await synchroniserVjod();
     if (_aRefaire) {
       _aRefaire = false;
-      crees += await verifierSeances(client: client);
+      return crees + await verifierSeances(client: client);
     }
+    await synchroniserVjod();
     return crees;
   }
 
@@ -1462,9 +1473,7 @@ class EtatJeu extends ChangeNotifier {
       if (s != null) {
         await validerEnCours(s, note: n.note, vuLe: n.quand);
         change = true;
-      } else if (_billetRecent(n.filmId) case final b? when b.aNoter) {
-        // Le billet s'est créé tout seul juste avant : la note n'est pas perdue.
-        await noterBillet(b, n.note);
+      } else if (await _noterBilletRecent(n.filmId, n.note) != null) {
         change = true;
       }
     }
@@ -1554,10 +1563,7 @@ class EtatJeu extends ChangeNotifier {
     final s = enCours.where((x) => x.filmId == filmId).firstOrNull;
     if (note == null) return null;
     if (s != null) return validerEnCours(s, note: note);
-    final b = _billetRecent(filmId);
-    if (b == null || !b.aNoter) return null;
-    await noterBillet(b, note);
-    return b.cases;
+    return _noterBilletRecent(filmId, note);
   }
 
   /// Envoie aux ligues les séances du mois qui ne sont pas encore parties.
