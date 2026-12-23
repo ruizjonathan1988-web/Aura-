@@ -370,9 +370,32 @@ void main() {
     expect(appels.last.queryParameters['Years'], '1998,1999,2000');
     expect(appels.any((a) => a.queryParameters.containsKey('AnyProviderIdEquals')), isFalse);
 
+    expect(appels.every((a) => a.queryParameters['Fields']!.contains('RecursiveItemCount')), isTrue, reason: 'sans lui, une série entamée passe inaperçue');
+
     appels.clear();
     await ServiceAura.donneesJellyfin(connexion, [p('sans année', tmdb: 604, annee: null), p('daté', tmdb: 605)], client: client);
-    expect(appels.single.queryParameters.containsKey('Years'), isFalse);
+    expect(appels.map((a) => a.queryParameters['Years']), ['1998,1999,2000', null]);
+    expect(appels.first.queryParameters['IncludeItemTypes'], 'Movie', reason: 'pas de séries si on n\'en cherche pas');
+
+    // Séries et doublons.
+    final u = await ServiceAura.donneesJellyfin(
+      connexion,
+      [p('entamée', tmdb: 1, serie: true), p('vide', tmdb: 2, serie: true), p('double', tmdb: 3)],
+      client: MockClient((_) async => http.Response(
+          jsonEncode({
+            'Items': [
+              {'Type': 'Series', 'RecursiveItemCount': 10, 'ProviderIds': {'Tmdb': '1'}, 'UserData': {'Played': false, 'UnplayedItemCount': 7, 'PlayedPercentage': 30.0}},
+              {'Type': 'Series', 'RecursiveItemCount': 0, 'ProviderIds': {'Tmdb': '2'}, 'UserData': {'Played': true, 'UnplayedItemCount': 0}},
+              {'Type': 'Movie', 'ProviderIds': {'Tmdb': '3'}, 'UserData': {'Played': false, 'PlayCount': 1, 'IsFavorite': true}},
+              {'Type': 'Movie', 'ProviderIds': {'Tmdb': '3'}, 'UserData': {'Played': false, 'PlayCount': 0, 'IsFavorite': false}},
+            ]
+          }),
+          200)),
+    );
+    final t = DateTime.utc(2026, 11, 6, 22);
+    expect(majDepuisJellyfin(u['entamée'], p('entamée', serie: true), t)?.keys, ['vu_le']);
+    expect(majDepuisJellyfin(u['vide'], p('vide', serie: true), t), isNull);
+    expect(majDepuisJellyfin(u['double'], p('double'), t)?.keys, ['vu_le', 'aime']);
     expect(await ServiceAura.donneesJellyfin(connexion, [p('vu', tmdb: 604)], client: MockClient((_) async => http.Response('', 500))), isEmpty);
   });
 

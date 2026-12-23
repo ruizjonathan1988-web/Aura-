@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -124,10 +125,12 @@ class ServiceAura {
   /// rend n'importe quel titre. On lit donc les titres des années voulues, et
   /// c'est ici qu'on compare le numéro, le genre de titre et l'identifiant.
   static Future<Map<String, Map<String, dynamic>>> donneesJellyfin(ConnexionJellyfin c, List<Proposition> propositions, {required http.Client client}) async {
+    final types = [if (propositions.any((p) => !p.serie)) 'Movie', if (propositions.any((p) => p.serie)) 'Series'].join(',');
+    // « RecursiveItemCount » : sans lui, Jellyfin ne dit pas où en est une série.
     Future<List<Map<String, dynamic>>> lire(Map<String, String> params) async {
       try {
         final rep = await client
-            .get(c.url('/Users/${c.utilisateurId}/Items', {'Recursive': 'true', 'IncludeItemTypes': 'Movie,Series', 'EnableImages': 'false', ...params}), headers: c.entetes)
+            .get(c.url('/Users/${c.utilisateurId}/Items', {'Recursive': 'true', 'IncludeItemTypes': types, 'Fields': 'ProviderIds,RecursiveItemCount', 'EnableImages': 'false', ...params}), headers: c.entetes)
             .timeout(const Duration(seconds: 20));
         if (rep.statusCode != 200) return const [];
         return ((jsonDecode(utf8.decode(rep.bodyBytes)) as Map)['Items'] as List? ?? const []).whereType<Map<String, dynamic>>().toList();
@@ -139,8 +142,9 @@ class ServiceAura {
 
     String net(Object? id) => '$id'.replaceAll('-', '').toLowerCase();
     final trouves = <String, Map<String, dynamic>>{};
-    void garder(Proposition p, Map<String, dynamic>? item) {
-      if (item?['UserData'] case final Map<String, dynamic> u) trouves[p.id] = u;
+    void garder(Proposition p, Iterable<Map<String, dynamic>> versions) {
+      final u = [for (final it in versions) if (_donneesDe(it) case final u?) u];
+      if (u.isNotEmpty) trouves[p.id] = u.reduce(_fusionner);
     }
 
     final parId = [for (final p in propositions) if ((p.jellyfin ?? '').isNotEmpty) p];
@@ -148,30 +152,44 @@ class ServiceAura {
       final ids = {for (final p in parId) p.jellyfin!};
       final items = {for (final it in await lire({'Ids': ids.join(','), 'Limit': '${ids.length}'})) net(it['Id']): it};
       for (final p in parId) {
-        garder(p, items[net(p.jellyfin)]);
+        garder(p, [if (items[net(p.jellyfin)] case final it?) it]);
       }
     }
 
     // Les autres, et ceux d'un ami dont le serveur n'est pas le mien.
     final parTmdb = [for (final p in propositions) if (p.tmdb != null && !trouves.containsKey(p.id)) p];
-    if (parTmdb.isNotEmpty) {
-      // La sortie varie d'un an selon les bases ; sans année, on lit tout.
-      final annees = {for (final p in parTmdb) if (p.annee case final a?) ...[a - 1, a, a + 1]};
-      final items = <String, Map<String, dynamic>>{};
-      for (final it in await lire({
-        'HasTmdbId': 'true',
-        'Fields': 'ProviderIds',
-        if (parTmdb.every((p) => p.annee != null)) 'Years': annees.join(','),
-      })) {
-        final cle = '${it['Type']}:${(it['ProviderIds'] as Map?)?['Tmdb']}';
-        // Le même titre en deux versions : celle qui a été vue compte.
-        if ((items[cle]?['UserData'] as Map?)?['Played'] != true) items[cle] = it;
+    // Celles sans année obligent à tout lire : à part, pour ne pas alourdir les autres.
+    for (final lot in [parTmdb.where((p) => p.annee != null), parTmdb.where((p) => p.annee == null)]) {
+      if (lot.isEmpty) continue;
+      // La sortie varie d'un an selon les bases.
+      final annees = {for (final p in lot) if (p.annee case final a?) ...[a - 1, a, a + 1]};
+      final versions = <String, List<Map<String, dynamic>>>{};
+      for (final it in await lire({'HasTmdbId': 'true', if (annees.isNotEmpty) 'Years': annees.join(',')})) {
+        (versions['${it['Type']}:${(it['ProviderIds'] as Map?)?['Tmdb']}'] ??= []).add(it);
       }
-      for (final p in parTmdb) {
-        garder(p, items['${p.serie ? 'Series' : 'Movie'}:${p.tmdb}']);
+      for (final p in lot) {
+        garder(p, versions['${p.serie ? 'Series' : 'Movie'}:${p.tmdb}'] ?? const []);
       }
     }
     return trouves;
+  }
+
+  /// Le UserData d'un titre. Une série sans aucun épisode n'est pas « vue »,
+  /// même si Jellyfin le dit (il ne lui reste rien à voir).
+  static Map<String, dynamic>? _donneesDe(Map<String, dynamic> item) {
+    final u = item['UserData'];
+    if (u is! Map<String, dynamic>) return null;
+    return item['Type'] == 'Series' && item['RecursiveItemCount'] == 0 ? {...u, 'Played': false} : u;
+  }
+
+  /// Le même titre en plusieurs versions : ce qui est vu ou aimé dans l'une compte.
+  static Map<String, dynamic> _fusionner(Map<String, dynamic> a, Map<String, dynamic> b) {
+    num plusGrand(String cle) => max((a[cle] as num?) ?? 0, (b[cle] as num?) ?? 0);
+    return {
+      for (final cle in ['Played', 'IsFavorite', 'Likes']) cle: a[cle] == true || b[cle] == true,
+      for (final cle in ['PlayCount', 'PlayedPercentage', 'Rating']) cle: plusGrand(cle),
+      if (a['UnplayedItemCount'] ?? b['UnplayedItemCount'] case final n?) 'UnplayedItemCount': n,
+    };
   }
 
   /// Vrai si la proposition m'est adressée (sur ce joueur ou ma personne).
