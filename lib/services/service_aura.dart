@@ -103,27 +103,75 @@ class ServiceAura {
   Future<bool> verifierJellyfin(ConnexionJellyfin c, List<Proposition> recues) async {
     if (!c.complete) return false;
     var change = false;
+    final donnees = await donneesJellyfin(c, [for (final p in recues) if (!p.vu || !p.aime) p], client: _http);
     for (final p in recues) {
-      if (p.vu && p.aime) continue;
+      final maj = majDepuisJellyfin(donnees[p.id], p, DateTime.now());
+      if (maj == null) continue;
       try {
-        final params = <String, String>{
-          'Recursive': 'true',
-          'Limit': '1',
-          'IncludeItemTypes': p.serie ? 'Series' : 'Movie',
-          if (p.jellyfin != null && p.jellyfin!.isNotEmpty) 'Ids': p.jellyfin! else if (p.tmdb != null) 'AnyProviderIdEquals': 'tmdb.${p.tmdb}',
-        };
-        if (!params.containsKey('Ids') && !params.containsKey('AnyProviderIdEquals')) continue;
-        final rep = await _http.get(c.url('/Users/${c.utilisateurId}/Items', params), headers: c.entetes);
-        if (rep.statusCode != 200) continue;
-        final items = ((jsonDecode(utf8.decode(rep.bodyBytes)) as Map)['Items'] as List?) ?? const [];
-        if (items.isEmpty || items.first is! Map) continue;
-        final maj = majDepuisJellyfin((items.first as Map)['UserData'] as Map<String, dynamic>?, p, DateTime.now());
-        if (maj == null) continue;
         await _db.from('propositions').update(maj).eq('id', p.id);
         change = true;
-      } catch (_) {}
+      } catch (_) {
+        // Hors ligne : on réessaiera à la prochaine ouverture.
+      }
     }
     return change;
+  }
+
+  /// Ce que Jellyfin sait (UserData) des titres proposés, par proposition.
+  /// Un titre absent du serveur n'y est pas.
+  ///
+  /// Jellyfin ne sait pas chercher par numéro TMDB : il ignore le filtre et
+  /// rend n'importe quel titre. On lit donc les titres des années voulues, et
+  /// c'est ici qu'on compare le numéro, le genre de titre et l'identifiant.
+  static Future<Map<String, Map<String, dynamic>>> donneesJellyfin(ConnexionJellyfin c, List<Proposition> propositions, {required http.Client client}) async {
+    Future<List<Map<String, dynamic>>> lire(Map<String, String> params) async {
+      try {
+        final rep = await client
+            .get(c.url('/Users/${c.utilisateurId}/Items', {'Recursive': 'true', 'IncludeItemTypes': 'Movie,Series', 'EnableImages': 'false', ...params}), headers: c.entetes)
+            .timeout(const Duration(seconds: 20));
+        if (rep.statusCode != 200) return const [];
+        return ((jsonDecode(utf8.decode(rep.bodyBytes)) as Map)['Items'] as List? ?? const []).whereType<Map<String, dynamic>>().toList();
+      } catch (_) {
+        // Serveur injoignable : on réessaiera à la prochaine ouverture.
+        return const [];
+      }
+    }
+
+    String net(Object? id) => '$id'.replaceAll('-', '').toLowerCase();
+    final trouves = <String, Map<String, dynamic>>{};
+    void garder(Proposition p, Map<String, dynamic>? item) {
+      if (item?['UserData'] case final Map<String, dynamic> u) trouves[p.id] = u;
+    }
+
+    final parId = [for (final p in propositions) if ((p.jellyfin ?? '').isNotEmpty) p];
+    if (parId.isNotEmpty) {
+      final ids = {for (final p in parId) p.jellyfin!};
+      final items = {for (final it in await lire({'Ids': ids.join(','), 'Limit': '${ids.length}'})) net(it['Id']): it};
+      for (final p in parId) {
+        garder(p, items[net(p.jellyfin)]);
+      }
+    }
+
+    // Les autres, et ceux d'un ami dont le serveur n'est pas le mien.
+    final parTmdb = [for (final p in propositions) if (p.tmdb != null && !trouves.containsKey(p.id)) p];
+    if (parTmdb.isNotEmpty) {
+      // La sortie varie d'un an selon les bases ; sans année, on lit tout.
+      final annees = {for (final p in parTmdb) if (p.annee case final a?) ...[a - 1, a, a + 1]};
+      final items = <String, Map<String, dynamic>>{};
+      for (final it in await lire({
+        'HasTmdbId': 'true',
+        'Fields': 'ProviderIds',
+        if (parTmdb.every((p) => p.annee != null)) 'Years': annees.join(','),
+      })) {
+        final cle = '${it['Type']}:${(it['ProviderIds'] as Map?)?['Tmdb']}';
+        // Le même titre en deux versions : celle qui a été vue compte.
+        if ((items[cle]?['UserData'] as Map?)?['Played'] != true) items[cle] = it;
+      }
+      for (final p in parTmdb) {
+        garder(p, items['${p.serie ? 'Series' : 'Movie'}:${p.tmdb}']);
+      }
+    }
+    return trouves;
   }
 
   /// Vrai si la proposition m'est adressée (sur ce joueur ou ma personne).
