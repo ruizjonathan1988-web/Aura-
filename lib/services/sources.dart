@@ -85,11 +85,60 @@ class SourceJellyfin implements SourceFilms {
   /// Si le film a été vu depuis [debut], renvoie le moment où il l'a été
   /// (ou maintenant si Jellyfin ne le précise pas) ; sinon null.
   Future<DateTime?> vuDepuis(String itemId, DateTime debut) async {
-    final rep = await _client.get(connexion.url('/Users/${connexion.utilisateurId}/Items/$itemId', const {}), headers: connexion.entetes);
-    if (rep.statusCode != 200) return null;
+    final rep = await _client.get(connexion.url('/Users/${connexion.utilisateurId}/Items/$itemId', const {}), headers: connexion.entetes).timeout(delai);
+    // Le film n'est plus sur le serveur : rien à apprendre, mais rien de cassé.
+    if (rep.statusCode == 404) return null;
+    _verifierReponse(rep);
     final j = jsonDecode(utf8.decode(rep.bodyBytes)) as Map<String, dynamic>;
     return dateDeVisionnage(j['UserData'] as Map<String, dynamic>?, debut);
   }
+
+  /// Au-delà, on considère que le serveur ne répond pas.
+  static const delai = Duration(seconds: 20);
+
+  /// Les derniers films vus, par numéro TMDB, avec le moment où ils l'ont été.
+  /// Jellyfin ne sait pas chercher un film par son numéro TMDB : on lit la
+  /// liste des films vus, les plus récents d'abord. Sans date, on ne sait pas
+  /// si c'était avant ou après la carte : le film n'y est pas.
+  Future<Map<int, DateTime>> vusRecemment() async {
+    final rep = await _client
+        .get(
+          connexion.url('/Users/${connexion.utilisateurId}/Items', {
+            'IncludeItemTypes': 'Movie',
+            'Recursive': 'true',
+            'IsPlayed': 'true',
+            'SortBy': 'DatePlayed',
+            'SortOrder': 'Descending',
+            'Limit': '200',
+            'Fields': 'ProviderIds',
+            'EnableImages': 'false',
+          }),
+          headers: connexion.entetes,
+        )
+        .timeout(delai);
+    _verifierReponse(rep);
+    final vus = <int, DateTime>{};
+    for (final it in ((jsonDecode(utf8.decode(rep.bodyBytes)) as Map)['Items'] as List? ?? const []).whereType<Map>()) {
+      final tmdb = int.tryParse('${(it['ProviderIds'] as Map?)?['Tmdb'] ?? ''}');
+      final date = DateTime.tryParse('${(it['UserData'] as Map?)?['LastPlayedDate'] ?? ''}')?.toLocal();
+      if (tmdb == null || date == null) continue;
+      // Le même film en deux versions : la séance la plus récente compte.
+      if (vus[tmdb] case final deja? when !date.isAfter(deja)) continue;
+      vus[tmdb] = date;
+    }
+    return vus;
+  }
+
+  static void _verifierReponse(http.Response rep) {
+    if (rep.statusCode == 200) return;
+    if (rep.statusCode == 401 || rep.statusCode == 403) {
+      throw const ErreurSource('VJOD refuse la connexion : je ne peux pas voir si tu as regardé ton film. Reconnecte-toi dans les Réglages.');
+    }
+    throw ErreurSource('Ta bibliothèque VJOD a renvoyé une erreur (${rep.statusCode}) : je ne peux pas voir si tu as regardé ton film.');
+  }
+
+  /// [vu] s'il suit la carte jouée (à cinq minutes près), sinon null.
+  static DateTime? apresLaCarte(DateTime? vu, DateTime debut) => vu == null || vu.isBefore(debut.subtract(const Duration(minutes: 5))) ? null : vu;
 
   /// Jellyfin marque un film « vu » quand il a été regardé presque jusqu'au
   /// bout. On ne compte que les visionnages qui suivent la carte jouée.
@@ -101,8 +150,7 @@ class SourceJellyfin implements SourceFilms {
     final brut = userData['LastPlayedDate'] as String?;
     final derniere = brut == null ? null : DateTime.tryParse(brut)?.toLocal();
     if (derniere == null) return DateTime.now();
-    if (derniere.isBefore(debut.subtract(const Duration(minutes: 5)))) return null;
-    return derniere;
+    return apresLaCarte(derniere, debut);
   }
 
   static Film filmDepuisJellyfin(Map<String, dynamic> j) {

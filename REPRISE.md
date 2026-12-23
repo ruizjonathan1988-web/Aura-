@@ -2,7 +2,7 @@
 
 Document de passation : tout ce qu'il faut savoir pour continuer Aura dans une nouvelle conversation. À coller ou à faire lire en début de session.
 
-Dernière mise à jour : 8 novembre 2026 : code public protégé (licence « tous droits réservés », adresse du serveur et clé TMDB passées en secrets GitHub `VJOD_SERVEUR` et `TMDB_CLE`, à créer par Jon dans les réglages du dépôt ; jamais d'adresse, de clé ni d'information personnelle dans le dépôt).
+Dernière mise à jour : 23 décembre 2026 : validation automatique des films joués hors du serveur (R68). Le 8 novembre : code public protégé (licence « tous droits réservés », adresse du serveur et clé TMDB passées en secrets GitHub `VJOD_SERVEUR` et `TMDB_CLE`, à créer par Jon dans les réglages du dépôt ; jamais d'adresse, de clé ni d'information personnelle dans le dépôt).
 
 ## Qui et quoi
 
@@ -25,7 +25,7 @@ Jon travaille avec des crédits limités et plusieurs comptes : ce fichier rempl
 3. Toute règle du jeu nouvelle ou modifiée a son test dans `test/regles_test.dart`, numéroté comme dans le tableau ci-dessous. Un test qui casse veut dire qu'une règle a bougé : on le décide exprès, jamais en passant.
 4. Avant de finir, mettre à jour ce fichier : date en haut, « Fait », « Prochaines étapes », tableau des règles. Petites touches, pas de réécriture.
 
-Pas de Flutter dans l'environnement des sessions (le téléchargement du SDK Dart est bloqué) : c'est la CI qui compile et teste. Écrire le code avec soin, puis lire l'onglet Actions de la pull request.
+Depuis décembre 2026, Flutter s'installe dans l'environnement des sessions (archive officielle sur storage.googleapis.com) : lancer `flutter analyze` et `flutter test` sur place, sans garder `pubspec.lock` ni les retouches automatiques de `analysis_options.yaml`. La CI reste obligatoire avant toute fusion, et c'est elle qui construit l'APK.
 
 ## Le concept
 
@@ -114,6 +114,7 @@ Chaque règle est protégée par des tests `Rn` dans `test/regles_test.dart` (le
 | R65 Pas de film déjà vu | Édition VJOD : les films marqués vus sur Jellyfin (numéros TMDB, une requête `IsPlayed=true` gardée 10 min) sont marqués « déjà vus » partout, même tirés de TMDB, donc jamais tirés (sauf pouvoir Madeleine) ; serveur muet : rien ne change. Demandé par Jon le 8 novembre | `VusEtDemandes`, `SourceSansVusNiDemandes` |
 | R66 Pas de film déjà demandé | Édition VJOD : les films que le joueur a demandés (Seerr, par le relais Moonfin du serveur : `auth/me` puis `request?requestedBy=`), sauf les refusés, ne sont pas tirés : ils arrivent de toute façon. Demandé par Jon le 8 novembre | `VusEtDemandes.filmsDemandes` |
 | R67 Chercher le film à proposer | Dans « Proposer un film », un champ « Chercher un film… » (au téléphone ; sur la télé, rien ne se tape, R10) : dès 2 lettres, la bibliothèque (`SearchTerm`) puis TMDB (`search/movie`, fr-FR), sans doublon, 12 au plus ; sans recherche, les idées d'Aura comme avant. Demandé par Jon le 8 novembre | `RechercheFilms`, `_AuraEcranState._formulaire` |
+| R68 Le film vu se valide tout seul | Édition VJOD : un film joué hors du serveur, arrivé depuis dans la bibliothèque, est reconnu par son numéro TMDB parmi les 200 derniers films vus (Jellyfin ne sait pas chercher par numéro TMDB) ; il doit être vu après la carte, sans date il ne compte pas ; un film en erreur n'empêche pas les autres ; connexion refusée, erreur ou serveur muet : Ce soir le dit, avec « Réessayer » et « Ouvrir les Réglages » ; jamais deux billets pour la même carte (double appui, retour de VJOD, notification) ; la note donnée dans VJOD ou par la notification rejoint le billet créé tout seul ; une carte jouée dans VJOD ne se rejoue pas si le serveur la renvoie ; rien n'est vérifié en mode démonstration. Limite : un film regardé en VOD par Ma TV reste à valider à la main (il faudrait que VJOD le dise à Aura) | `EtatJeu.verifierSeances/soucisVerification/validerSeance(carteJouee:)`, `Billet.filmId`, `SourceJellyfin.vusRecemment` |
 
 Tests d'écrans (`test/ecrans_test.dart`) : l'appli est ouverte comme par un joueur, sur un téléphone (390 × 844) et sur une télé (960 × 540) ; ouverture, premier soir complet, tous les onglets, une soirée complète (tirage, carte, billet, plateau), la Soirée jeu jusqu'au Duel. Un débordement ou un plantage fait échouer la CI. Possible parce que les polices sont embarquées (`assets/polices`, licence OFL) au lieu d'être téléchargées.
 
@@ -280,7 +281,8 @@ Jon trouvait qu'il y avait trop de choses (« Bosse vraiment l'ux. Y a-t-il trop
 
 La priorité est la rétention : d'abord colmater les fuites, ensuite l'effet « jamais vu ».
 
-1. Vérifier l'APK sur la box et le téléphone, et la validation automatique avec un vrai film Jellyfin.
+1. Vérifier l'APK sur la box et le téléphone, et la validation automatique (R68) avec un vrai film : un de la bibliothèque, et un demandé depuis Aura puis regardé.
+   À corriger ensuite : `ServiceAura.verifierJellyfin` cherche un film proposé avec `AnyProviderIdEquals`, que Jellyfin ne connaît pas et ignore ; il lit donc un film au hasard et peut marquer « vu » à tort une proposition hors serveur.
 2. Vérifier le premier soir sur la box (focus aux flèches à chaque question, animation de la boîte, Bluff avec un vrai synopsis Jellyfin en français).
 3. Pop bluffe : fait (Bluff de la semaine sur l'Affiche). Carte des genres faite.
 4. Revenir après une pause : fait (carte de rattrapage, série en semaines avec pauses gratuites).

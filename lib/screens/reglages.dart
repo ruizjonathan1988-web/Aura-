@@ -72,6 +72,7 @@ class _ReglagesEcranState extends State<ReglagesEcran> {
     try {
       final films = await SourceJellyfin(c).catalogue(emotion: Emotion.frissonner);
       await etat.reglerVjod(actif: true, c: c);
+      etat.verifierSeances();
       _message = 'Bibliothèque VJOD branchée ! ${films.length} films à 3 étoiles ou plus rien que pour « Frissonner ».';
     } on ErreurSource catch (e) {
       _message = e.message;
