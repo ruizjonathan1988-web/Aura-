@@ -479,11 +479,36 @@ class EtatJeu extends ChangeNotifier {
   /// séance, dans la limite des 3 cases du jour.
   bool get jokerBluff => _prefs.getBool('joker_bluff') ?? false;
 
-  Future<void> terminerAccueil({Profil? profil, bool bluffGagne = false}) async {
-    if (profil != null) await choisirProfil(profil);
-    if (bluffGagne) await _prefs.setBool('joker_bluff', true);
+  /// L'accueil est passé : les trois premières cartes se tirent toutes
+  /// seules, et le test de figurine attend la première carte jouée.
+  Future<void> terminerAccueil() async {
+    premiereMain = true;
+    await _prefs.setBool('test_a_faire', true);
     await _prefs.setBool('accueil_fait', true);
     notifyListeners();
+  }
+
+  /// Vrai entre la fin de l'accueil et le tirage de la première main.
+  bool premiereMain = false;
+
+  /// Le test et le Bluff du premier soir ne sont pas encore faits.
+  bool get testAFaire => _prefs.getBool('test_a_faire') ?? false;
+
+  /// On les propose une fois la première carte jouée.
+  bool get testAProposer => testAFaire && (enCours.isNotEmpty || billets.isNotEmpty);
+
+  /// Le test est fait, Bluff compris ; sans [profil], le joueur n'en veut pas
+  /// (il reste dans son Profil).
+  Future<void> terminerTest({Profil? profil, bool bluffGagne = false}) async {
+    if (bluffGagne) await _prefs.setBool('joker_bluff', true);
+    if (profil != null) await _prefs.setString('profil', profil.name);
+    await _prefs.remove('test_a_faire');
+    // En dernier : avec une ligue, il attend le réseau.
+    if (profil != null) {
+      await choisirProfil(profil);
+    } else {
+      notifyListeners();
+    }
   }
 
   Future<void> choisirProfil(Profil p) async {

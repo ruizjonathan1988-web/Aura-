@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -755,3 +756,86 @@ bool estTele(BuildContext context) => estLargeurTele(MediaQuery.sizeOf(context).
 
 /// À partir de cette largeur, Aura se comporte en appli de télé.
 bool estLargeurTele(double largeur) => largeur >= 900;
+
+/// Des écrans qui se remplacent sur place, dans une page qui défile. Celui qui
+/// part lâche le focus, sinon Flutter ignore l'`autofocus` du suivant et la
+/// télécommande n'a plus de bouton sous OK (R10). Le nouveau s'ouvre en haut
+/// de la page, ou plus bas si c'est là qu'est le bouton choisi.
+class EtapeAnimee extends StatefulWidget {
+  const EtapeAnimee({super.key, required this.etape, required this.duree, required this.child});
+
+  /// Change à chaque nouvel écran.
+  final Object etape;
+  final Duration duree;
+  final Widget child;
+
+  @override
+  State<EtapeAnimee> createState() => _EtapeAnimeeState();
+}
+
+class _EtapeAnimeeState extends State<EtapeAnimee> {
+  final _foyer = FocusNode(canRequestFocus: false, skipTraversal: true, debugLabel: 'EtapeAnimee');
+  late Object _etape = widget.etape;
+  late Widget _ecran = widget.child;
+  bool _devant = true;
+
+  /// Sous une fenêtre ou un autre écran, on garde l'étape affichée : le
+  /// changement se fait au retour, quand le focus est revenu.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final devant = ModalRoute.isCurrentOf(context) ?? true;
+    if (!devant) {
+      _devant = false;
+    } else if (!_devant) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => scheduleMicrotask(() {
+            if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+            setState(() {
+              _devant = true;
+              _suivre();
+            });
+          }));
+    }
+  }
+
+  @override
+  void didUpdateWidget(EtapeAnimee ancien) {
+    super.didUpdateWidget(ancien);
+    _suivre();
+  }
+
+  void _suivre() {
+    if (_etape != widget.etape && !_devant) return;
+    _ecran = widget.child;
+    if (_etape == widget.etape) return;
+    _etape = widget.etape;
+    if (_foyer.hasFocus) FocusManager.instance.primaryFocus?.unfocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.maybeOf(context)?.position.jumpTo(0);
+      // Flutter pose l'autofocus juste après l'image : on regarde ensuite.
+      scheduleMicrotask(() {
+        final choisi = FocusManager.instance.primaryFocus?.context;
+        if (!mounted || !_foyer.hasFocus || choisi == null) return;
+        Scrollable.ensureVisible(choisi, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _foyer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+        focusNode: _foyer,
+        child: AnimatedSwitcher(
+          duration: widget.duree,
+          // Alignés en haut : centrés, l'ancien écran plus long pousserait le nouveau vers le bas.
+          layoutBuilder: (actuel, anciens) => Stack(alignment: Alignment.topCenter, children: [...anciens, if (actuel != null) actuel]),
+          child: KeyedSubtree(key: ValueKey(_etape), child: _ecran),
+        ),
+      );
+}

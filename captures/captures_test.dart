@@ -87,8 +87,16 @@ void main() {
       var etat = EtatJeu(await SharedPreferences.getInstance());
       await t.pumpWidget(AuraApp(etat: etat));
       await _photo(t, '${appareil}_01_rideau');
+      await _patienter(t, 15); // le bouton n'est touchable qu'une fois l'ouverture finie
       await _toucher(t, 'ENTRER DANS LA SALLE');
       await _photo(t, '${appareil}_02_premier_soir');
+      await _toucher(t, 'OUI, JE ME CONNECTE');
+      await _photo(t, '${appareil}_02a_connexion');
+      await _toucher(t, 'PLUS TARD, MONTRE-MOI MES CARTES');
+      await _photo(t, '${appareil}_02b_premiere_main');
+      await _toucher(t, 'JOUER CETTE CARTE !');
+      await _toucher(t, 'C\'EST PARTI, JE LE REGARDE');
+      await _photo(t, '${appareil}_02c_test_propose');
 
       // Un joueur en cours de mois : quelques billets, un deck.
       SharedPreferences.setMockInitialValues({'accueil_fait': true, 'tout_ouvert': true});

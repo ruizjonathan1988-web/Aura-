@@ -65,7 +65,7 @@ class ConnexionVjod {
       rep = await _client.get(Uri.parse('$_base/QuickConnect/Initiate'), headers: _entetes);
     }
     if (rep.statusCode != 200) {
-      throw const ErreurSource('Quick Connect n\'est pas activé sur ce serveur. Utilise ton identifiant et ton mot de passe.');
+      throw const ErreurSource('Quick Connect n\'est pas activé sur ce serveur. Au téléphone, utilise ton identifiant et ton mot de passe ; pour la télé, demande à la personne qui gère le serveur de l\'activer.');
     }
     final j = jsonDecode(utf8.decode(rep.bodyBytes)) as Map<String, dynamic>;
     return (j['Secret'] as String, j['Code'] as String);
