@@ -500,10 +500,11 @@ class EtatJeu extends ChangeNotifier {
   /// Le test est fait, Bluff compris ; sans [profil], le joueur n'en veut pas
   /// (il reste dans son Profil).
   Future<void> terminerTest({Profil? profil, bool bluffGagne = false}) async {
-    if (profil != null) await choisirProfil(profil);
     if (bluffGagne) await _prefs.setBool('joker_bluff', true);
     await _prefs.remove('test_a_faire');
     notifyListeners();
+    // En dernier : avec une ligue, il attend le réseau.
+    if (profil != null) await choisirProfil(profil);
   }
 
   Future<void> choisirProfil(Profil p) async {

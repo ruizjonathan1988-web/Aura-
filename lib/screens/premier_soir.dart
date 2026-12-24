@@ -31,6 +31,7 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
   late _Etape _etape = widget.testSeul ? _Etape.test : _Etape.bienvenue;
   final _reponses = <Profil>[];
   Future<BluffDePop>? _bluff;
+  BluffDePop? _bluffPret;
   int? _choix;
 
   Profil get _profil => TestSpectateur.resultat(_reponses);
@@ -54,11 +55,23 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
     return BluffDePop.pour(await SourceDemo().catalogue(), hasard)!;
   }
 
+  /// Un double appui ne ferme pas l'écran d'en dessous.
+  void _fermer() {
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop();
+  }
+
+  /// La figurine et le Joker sont acquis dès la réponse : revenir en arrière
+  /// ne les perd pas, et ne permet pas de rejouer le Bluff.
+  void _repondreAuBluff(int i, {required bool gagne}) {
+    setState(() => _choix = i);
+    PorteeEtat.lire(context).terminerTest(profil: _profil, bluffGagne: gagne);
+  }
+
   Future<void> _garderFigurine() async {
     final etat = PorteeEtat.lire(context);
     if (!etat.testAFaire) {
       await etat.choisirProfil(_profil);
-      if (mounted) Navigator.of(context).pop();
+      _fermer();
       return;
     }
     setState(() {
@@ -84,7 +97,7 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
                 constraints: const BoxConstraints(maxWidth: 560),
                 child: EtapeAnimee(
                   duree: const Duration(milliseconds: 220),
-                  etape: '$_etape${_reponses.length}',
+                  etape: '$_etape${_reponses.length}${_choix != null}',
                   child: switch (_etape) {
                     _Etape.bienvenue => _bienvenue(),
                     _Etape.connexion => _connexion(),
@@ -209,9 +222,11 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
   Widget _bluffVue() {
     return FutureBuilder<BluffDePop>(
       future: _bluff,
+      initialData: _bluffPret,
       builder: (context, snap) {
         final b = snap.data;
         if (b == null) return const PopQuiParle(texte: 'J\'écris mes mensonges… je veux dire, mes synopsis.');
+        _bluffPret = b;
         final fini = _choix != null;
         final gagne = _choix == b.vrai;
         return Column(
@@ -249,7 +264,7 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
                           : i == _choix
                               ? AuraCouleurs.caseRouge
                               : AuraCouleurs.creme,
-                  onTap: fini ? null : () => setState(() => _choix = i),
+                  onTap: fini ? null : () => _repondreAuBluff(i, gagne: i == b.vrai),
                 ),
               ),
             if (fini) ...[
@@ -257,10 +272,7 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
               AuraBouton(
                 libelle: 'Retour au jeu',
                 autofocus: true,
-                onPressed: () async {
-                  await PorteeEtat.lire(context).terminerTest(profil: _profil, bluffGagne: gagne);
-                  if (mounted) Navigator.of(this.context).pop();
-                },
+                onPressed: _fermer,
               ),
             ],
           ],

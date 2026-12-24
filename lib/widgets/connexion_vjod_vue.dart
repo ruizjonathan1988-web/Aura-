@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../models/modeles.dart';
@@ -37,6 +38,9 @@ class _ConnexionVjodVueState extends State<ConnexionVjodVue> {
   bool _enCours = false;
   String? _message;
   String? _code;
+
+  /// Sur la télé, l'adresse déjà connue s'affiche ; on ne la tape que si on le demande.
+  bool _changerAdresse = false;
   Timer? _attente;
 
   @override
@@ -48,6 +52,7 @@ class _ConnexionVjodVueState extends State<ConnexionVjodVue> {
     _adresse.text = c.adresse.isNotEmpty ? c.adresse : Config.serveurVjod;
     _utilisateurId.text = c.utilisateurId;
     _cle.text = c.jeton;
+    _changerAdresse = _adresse.text.isEmpty;
     if (!estTele(context)) _methode = _Methode.identifiants;
   }
 
@@ -60,12 +65,17 @@ class _ConnexionVjodVueState extends State<ConnexionVjodVue> {
     super.dispose();
   }
 
+  /// Rien à remplir : le premier OK affiche le code.
+  bool get _codePret => _methode == _Methode.quickConnect && !_changerAdresse;
+
   ConnexionVjod get _vjodClient => ConnexionVjod(adresse: _adresse.text, appareil: PorteeEtat.lire(context).appareil);
 
   Future<void> _brancher(ConnexionJellyfin c) async {
     final etat = PorteeEtat.lire(context);
     try {
       final films = await SourceJellyfin(c).catalogue(emotion: Emotion.frissonner);
+      // Parti jouer entre-temps (« Plus tard ») : on ne change rien dans son dos.
+      if (!mounted) return;
       await etat.reglerVjod(actif: true, c: c);
       etat.verifierSeances();
       _message = 'Bibliothèque VJOD branchée ! ${films.length} films à 3 étoiles ou plus rien que pour « Frissonner ».';
@@ -154,7 +164,7 @@ class _ConnexionVjodVueState extends State<ConnexionVjodVue> {
         Text('SE CONNECTER AVEC VJOD', style: AuraTexte.titre(16)),
         const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          Pastille(libelle: 'Avec un code', choisie: _methode == _Methode.quickConnect, autofocus: widget.autofocus, onTap: () => setState(() => _methode = _Methode.quickConnect)),
+          Pastille(libelle: 'Avec un code', choisie: _methode == _Methode.quickConnect, autofocus: widget.autofocus && !_codePret, onTap: () => setState(() => _methode = _Methode.quickConnect)),
           if (!estTele(context))
             Pastille(libelle: 'Identifiant et mot de passe', choisie: _methode == _Methode.identifiants, onTap: () => setState(() => _methode = _Methode.identifiants)),
           if (widget.avance)
@@ -163,7 +173,13 @@ class _ConnexionVjodVueState extends State<ConnexionVjodVue> {
         const SizedBox(height: 14),
         Text('ADRESSE DU SERVEUR', style: AuraTexte.titre(14)),
         const SizedBox(height: 6),
-        _champ(_adresse, 'La même que dans VJOD, par exemple https://…'),
+        if (estTele(context) && !_changerAdresse)
+          Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(_adresse.text, style: AuraTexte.corps(15)),
+            Pastille(libelle: 'Changer', choisie: false, onTap: () => setState(() => _changerAdresse = true)),
+          ])
+        else
+          _champ(_adresse, 'La même que dans VJOD, par exemple https://…'),
         const SizedBox(height: 12),
         ...switch (_methode) {
           _Methode.quickConnect => _quickConnect(),
@@ -205,7 +221,7 @@ class _ConnexionVjodVueState extends State<ConnexionVjodVue> {
             style: AuraTexte.corps(14),
           ),
           const SizedBox(height: 12),
-          AuraBouton(libelle: _enCours ? 'Demande en cours…' : 'Afficher mon code', onPressed: _enCours ? null : _demanderCode),
+          AuraBouton(libelle: _enCours ? 'Demande en cours…' : 'Afficher mon code', autofocus: widget.autofocus && _codePret, onPressed: _enCours ? null : _demanderCode),
         ] else ...[
           Text('TON CODE', style: AuraTexte.titre(14)),
           const SizedBox(height: 6),
@@ -225,16 +241,29 @@ class _ConnexionVjodVueState extends State<ConnexionVjodVue> {
 
   /// Le seul endroit où l'on tape sur la télé : l'adresse du serveur, et
   /// seulement si elle n'est pas déjà connue (exception à la règle R10).
-  Widget _champ(TextEditingController c, String indication, {bool secret = false}) => TextField(
-        controller: c,
-        obscureText: secret,
-        style: AuraTexte.corps(15),
-        decoration: InputDecoration(
-          hintText: indication,
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(width: 2.5)),
-        ),
-      );
+  Widget _champ(TextEditingController c, String indication, {bool secret = false}) {
+    final tele = estTele(context);
+    final foyer = FocusScope.of(context);
+    final champ = TextField(
+      controller: c,
+      obscureText: secret,
+      style: AuraTexte.corps(15),
+      onEditingComplete: tele ? foyer.nextFocus : null,
+      decoration: InputDecoration(
+        hintText: indication,
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(width: 2.5)),
+      ),
+    );
+    if (!tele) return champ;
+    // Un champ garde les flèches pour son curseur : à la télécommande, on n'en sortirait plus.
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowDown): foyer.nextFocus,
+        const SingleActivator(LogicalKeyboardKey.arrowUp): foyer.previousFocus,
+      },
+      child: champ,
+    );
+  }
 }
-

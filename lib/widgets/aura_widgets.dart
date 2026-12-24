@@ -775,11 +775,40 @@ class EtapeAnimee extends StatefulWidget {
 
 class _EtapeAnimeeState extends State<EtapeAnimee> {
   final _foyer = FocusNode(canRequestFocus: false, skipTraversal: true, debugLabel: 'EtapeAnimee');
+  late Object _etape = widget.etape;
+  late Widget _ecran = widget.child;
+  bool _devant = true;
+
+  /// Sous une fenêtre ou un autre écran, on garde l'étape affichée : le
+  /// changement se fait au retour, quand le focus est revenu.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final devant = ModalRoute.isCurrentOf(context) ?? true;
+    if (!devant) {
+      _devant = false;
+    } else if (!_devant) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => scheduleMicrotask(() {
+            if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+            setState(() {
+              _devant = true;
+              _suivre();
+            });
+          }));
+    }
+  }
 
   @override
   void didUpdateWidget(EtapeAnimee ancien) {
     super.didUpdateWidget(ancien);
-    if (ancien.etape == widget.etape) return;
+    _suivre();
+  }
+
+  void _suivre() {
+    if (_etape != widget.etape && !_devant) return;
+    _ecran = widget.child;
+    if (_etape == widget.etape) return;
+    _etape = widget.etape;
     if (_foyer.hasFocus) FocusManager.instance.primaryFocus?.unfocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -804,7 +833,9 @@ class _EtapeAnimeeState extends State<EtapeAnimee> {
         focusNode: _foyer,
         child: AnimatedSwitcher(
           duration: widget.duree,
-          child: KeyedSubtree(key: ValueKey(widget.etape), child: widget.child),
+          // Alignés en haut : centrés, l'ancien écran plus long pousserait le nouveau vers le bas.
+          layoutBuilder: (actuel, anciens) => Stack(alignment: Alignment.topCenter, children: [...anciens, if (actuel != null) actuel]),
+          child: KeyedSubtree(key: ValueKey(_etape), child: _ecran),
         ),
       );
 }

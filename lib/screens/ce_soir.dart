@@ -156,7 +156,8 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
           constraints: BoxConstraints(maxWidth: (_etape == _Etape.envie || _etape == _Etape.cartes) && estTele(context) ? 1180 : 560),
           child: EtapeAnimee(
             duree: const Duration(milliseconds: 220),
-            etape: _etape,
+            // Le test fait ou refusé, le billet se repose avec le focus sur la note.
+            etape: _etape == _Etape.billet ? '$_etape${etat.testAProposer}' : '$_etape',
             child: switch (_etape) {
               _Etape.envie => _envie(etat),
               _Etape.cartes => _main(),
@@ -178,6 +179,9 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
       );
 
   Widget _envie(EtatJeu etat) {
+    // Sur la télé et les petits téléphones, chaque ligne compte : le bouton doit tenir dans l'écran (R69).
+    final petit = !estTele(context) && MediaQuery.sizeOf(context).height < 720;
+    final serre = petit || estTele(context);
     // Ce qui attend une réponse passe avant tout.
     final alerte = <Widget>[
       if (etat.billetANoter != null)
@@ -222,21 +226,20 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
         ),
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SizedBox(
-            // Sur la télé, chaque ligne compte : le bouton doit tenir dans l'écran.
-            height: estTele(context) ? 52 : 96,
+            height: serre ? 52 : 96,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                const Padding(
-                  padding: EdgeInsets.only(right: 96, top: 6),
-                  child: TitreCartoon('Envie de quoi ce soir\u00a0?', taille: 34),
+                Padding(
+                  padding: EdgeInsets.only(right: petit ? 60 : 96, top: 6),
+                  child: TitreCartoon('Envie de quoi ce soir\u00a0?', taille: petit ? 24 : 34),
                 ),
                 Positioned(
                   right: -4,
                   top: -6,
                   child: Transform.rotate(
                     angle: 0.1,
-                    child: Image.asset('assets/marque/pop.png', height: estTele(context) ? 64 : 104, semanticLabel: 'Pop, la mascotte VJOD'),
+                    child: Image.asset('assets/marque/pop.png', height: serre ? 64 : 104, semanticLabel: 'Pop, la mascotte VJOD'),
                   ),
                 ),
               ],
@@ -615,7 +618,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 for (var n = 1; n <= 5; n++)
-                  Pastille(libelle: '$n', choisie: n == _note, onTap: () => setState(() => _note = n)),
+                  Pastille(libelle: '$n', choisie: n == _note, autofocus: n == (_note ?? _pronostic) && !etat.testAProposer, onTap: () => setState(() => _note = n)),
               ]),
               const SizedBox(height: 6),
               Text('Pop va la comparer à ton pronostic. Prépare-toi.', style: AuraTexte.corps(13, couleur: AuraCouleurs.texteDoux)),
@@ -634,7 +637,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
           ),
         ),
         const SizedBox(height: 18),
-        AuraBouton(libelle: 'Valider et avancer mon pion', autofocus: !etat.testAProposer, onPressed: () => _valider(etat)),
+        AuraBouton(libelle: 'Valider et avancer mon pion', onPressed: () => _valider(etat)),
         const SizedBox(height: 12),
         AuraBouton(libelle: 'Finalement, je ne l\'ai pas vu', principal: false, onPressed: () => setState(() => _etape = _Etape.cartes)),
       ],
