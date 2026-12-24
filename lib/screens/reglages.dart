@@ -37,8 +37,9 @@ class _ReglagesEcranState extends State<ReglagesEcran> {
 
   Future<void> _demo() async {
     final etat = PorteeEtat.lire(context);
+    // Tout de suite : une connexion encore en cours est abandonnée.
+    setState(() => _vjod = false);
     await etat.reglerVjod(actif: false, c: etat.connexion);
-    if (mounted) setState(() => _vjod = false);
   }
 
   Future<void> _chercherMiseAJour() async {
@@ -87,7 +88,7 @@ class _ReglagesEcranState extends State<ReglagesEcran> {
                         ],
                       ]),
                     ),
-                    if (_vjod) ...[const SizedBox(height: 16), const ConnexionVjodVue()],
+                    if (_vjod) ...[const SizedBox(height: 16), ConnexionVjodVue(encoreVoulue: () => _vjod)],
                     const SizedBox(height: 16),
                     Panneau(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

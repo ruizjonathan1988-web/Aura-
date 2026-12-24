@@ -148,6 +148,10 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, place) => _page(context, place.maxHeight));
+  }
+
+  Widget _page(BuildContext context, double hauteur) {
     final etat = PorteeEtat.of(context);
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
@@ -159,7 +163,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
             // Le test fait ou refusé, le billet se repose avec le focus sur la note.
             etape: _etape == _Etape.billet ? '$_etape${etat.testAProposer}' : '$_etape',
             child: switch (_etape) {
-              _Etape.envie => _envie(etat),
+              _Etape.envie => _envie(etat, hauteur),
               _Etape.cartes => _main(),
               _Etape.pronostic => _pronosticVue(),
               _Etape.billet => _billet(etat),
@@ -178,10 +182,11 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
         ],
       );
 
-  Widget _envie(EtatJeu etat) {
+  Widget _envie(EtatJeu etat, double hauteur) {
     // Sur la télé et les petits téléphones, chaque ligne compte : le bouton doit tenir dans l'écran (R69).
-    final petit = !estTele(context) && MediaQuery.sizeOf(context).height < 720;
+    final petit = !estTele(context) && hauteur < 545;
     final serre = petit || estTele(context);
+    final ecart = SizedBox(height: petit ? 8 : 14);
     // Ce qui attend une réponse passe avant tout.
     final alerte = <Widget>[
       if (etat.billetANoter != null)
@@ -245,10 +250,10 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          ecart,
           Wrap(
             spacing: 8,
-            runSpacing: 10,
+            runSpacing: petit ? 4 : 10,
             children: [
               for (final e in Emotion.values)
                 Pastille(
@@ -259,14 +264,18 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
                 ),
             ],
           ),
-          const SizedBox(height: 14),
+          ecart,
           Panneau(
+            padding: EdgeInsets.all(petit ? 8 : 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('COMBIEN DE TEMPS AS-TU ?', style: AuraTexte.titre(16)),
-                const SizedBox(height: 10),
-                Wrap(spacing: 8, runSpacing: 10, children: [
+                // Au plus serré, les pastilles se comprennent seules.
+                if (estTele(context) || hauteur >= 460) ...[
+                  Text('COMBIEN DE TEMPS AS-TU ?', style: AuraTexte.titre(16)),
+                  const SizedBox(height: 10),
+                ],
+                Wrap(spacing: 8, runSpacing: petit ? 4 : 10, children: [
                   for (final d in Duree.values)
                     Pastille(libelle: d.libelle, choisie: d == _duree, onTap: () => setState(() => _duree = d)),
                 ]),
@@ -277,7 +286,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
             const SizedBox(height: 14),
             Panneau(couleur: AuraCouleurs.jaune, child: Text(_message!, style: AuraTexte.corps(14, poids: FontWeight.w900))),
           ],
-          const SizedBox(height: 14),
+          ecart,
           AuraBouton(
             libelle: _chargement
                 ? 'Pop mélange les cartes…'

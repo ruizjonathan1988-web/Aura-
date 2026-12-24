@@ -34,6 +34,9 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
   BluffDePop? _bluffPret;
   int? _choix;
 
+  /// Un double OK sur la réponse ne ferme pas l'écran avant qu'on lise le verdict.
+  bool _verdictLisible = false;
+
   Profil get _profil => TestSpectateur.resultat(_reponses);
 
   void _repondre(Profil p) {
@@ -63,7 +66,9 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
   /// La figurine et le Joker sont acquis dès la réponse : revenir en arrière
   /// ne les perd pas, et ne permet pas de rejouer le Bluff.
   void _repondreAuBluff(int i, {required bool gagne}) {
+    if (_choix != null) return;
     setState(() => _choix = i);
+    Future<void>.delayed(const Duration(milliseconds: 600), () => _verdictLisible = true);
     PorteeEtat.lire(context).terminerTest(profil: _profil, bluffGagne: gagne);
   }
 
@@ -136,7 +141,7 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
         children: [
           const TitreCartoon('Branche tes films', taille: 40),
           const SizedBox(height: 14),
-          ConnexionVjodVue(avance: false, autofocus: true, onBranche: () => PorteeEtat.lire(context).terminerAccueil()),
+          ConnexionVjodVue(avance: false, autofocus: true, encoreVoulue: () => mounted && _etape == _Etape.connexion, onBranche: () => PorteeEtat.lire(context).terminerAccueil()),
           const SizedBox(height: 14),
           AuraBouton(libelle: 'Plus tard, montre-moi mes cartes', principal: false, onPressed: () => PorteeEtat.lire(context).terminerAccueil()),
         ],
@@ -272,7 +277,9 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
               AuraBouton(
                 libelle: 'Retour au jeu',
                 autofocus: true,
-                onPressed: _fermer,
+                onPressed: () {
+                  if (_verdictLisible) _fermer();
+                },
               ),
             ],
           ],

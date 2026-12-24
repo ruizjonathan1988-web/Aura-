@@ -6,6 +6,8 @@ import 'dart:convert';
 
 import 'package:aura/app.dart';
 import 'package:aura/models/modeles.dart';
+import 'package:aura/screens/premier_soir.dart';
+import 'package:aura/screens/reglages.dart';
 import 'package:aura/screens/revelation.dart';
 import 'package:aura/services/affiche.dart';
 import 'package:aura/services/etat.dart';
@@ -405,17 +407,21 @@ void main() {
 
   testWidgets('R69 petit téléphone : le bouton entier se voit, et la main s\'ouvre en haut', (t) async {
     await _vraiesPolices();
-    for (final taille in [const Size(360, 640), const Size(360, 800)]) {
+    // Avec et sans les barres d'Android, qui mangent 72 points.
+    for (final (taille, barres) in [
+      for (final h in [640.0, 680.0, 720.0, 760.0, 800.0]) ...[(Size(360, h), false), (Size(360, h), true)],
+    ]) {
       _taille(t, taille, 2);
+      t.view.padding = barres ? const FakeViewPadding(top: 48, bottom: 96) : FakeViewPadding.zero;
+      t.view.viewPadding = t.view.padding;
       final etat = await _etat({'accueil_fait': true});
       await t.pumpWidget(AuraApp(key: UniqueKey(), etat: etat));
       await _patienter(t);
       await _toucher(t, find.text('ENTRER DANS LA SALLE'));
       final bouton = find.widgetWithText(AuraBouton, 'TIRER MES 3 CARTES');
       final bas = t.getBottomLeft(bouton);
-      expect(find.descendant(of: bouton, matching: find.byType(Text)).hitTestable(), findsOneWidget, reason: '$taille');
-      final onglets = t.getTopLeft(find.text('MA SAISON').first).dy;
-      expect(bas.dy, lessThan(onglets), reason: '$taille');
+      expect(find.descendant(of: bouton, matching: find.byType(Text)).hitTestable(), findsOneWidget, reason: '$taille, barres : $barres');
+      expect(bas.dy, lessThanOrEqualTo(t.getRect(find.byType(SingleChildScrollView).first).bottom), reason: '$taille, barres : $barres');
       await t.tap(bouton);
       await _patienter(t, 1);
       if (taille.height >= 800) expect(t.getTopLeft(find.text('CHOISIS TA CARTE !').first).dy, greaterThan(0));
@@ -449,6 +455,15 @@ void main() {
           await _fleche(t, LogicalKeyboardKey.arrowDown);
         }
         _focusSur('PLUS TARD, MONTRE-MOI MES CARTES');
+        if (connue) {
+          await _fleche(t, LogicalKeyboardKey.arrowUp);
+          await _fleche(t, LogicalKeyboardKey.arrowUp);
+          _focusSur('Changer');
+          await _ok(t);
+          expect(t.widget<TextField>(find.byType(TextField)).focusNode!.hasPrimaryFocus, isTrue, reason: '« Changer » mène au champ');
+          await _fleche(t, LogicalKeyboardKey.arrowUp);
+          _focusSur('Avec un code');
+        }
       }
     } finally {
       debugDefaultTargetPlatformOverride = null;
@@ -473,5 +488,88 @@ void main() {
           await Future<void>.delayed(const Duration(seconds: 8));
           return http.Response(jsonEncode({'Items': <Object>[]}), 200);
         }));
+  });
+
+  testWidgets('R10 sur la télé, le bouton du code garde le focus, serveur lent ou refus', (t) async {
+    _taille(t, const Size(960, 540), 2);
+    for (final refus in [false, true]) {
+      await http.runWithClient(() async {
+        final etat = await _etat({'jf_adresse': 'https://srv/jellyfin'});
+        await t.pumpWidget(AuraApp(key: UniqueKey(), etat: etat));
+        await _patienter(t);
+        await _toucher(t, find.text('ENTRER DANS LA SALLE'));
+        await _ok(t);
+        await t.sendKeyEvent(LogicalKeyboardKey.select);
+        await t.pump(const Duration(milliseconds: 100));
+        _focusSur('DEMANDE EN COURS…');
+        await _patienter(t, 10);
+        if (refus) {
+          expect(find.textContaining('Quick Connect n\'est pas activé').hitTestable(), findsOneWidget);
+          _focusSur('AFFICHER MON CODE');
+        } else {
+          expect(find.text('123456'), findsOneWidget);
+          _focusSur('NOUVEAU CODE');
+          await _ok(t);
+          _focusSur('NOUVEAU CODE');
+        }
+        await t.pumpWidget(const SizedBox());
+      }, () => MockClient((r) async {
+            await Future<void>.delayed(const Duration(milliseconds: 400));
+            if (refus) return http.Response('', 401);
+            if (r.url.path.endsWith('/Initiate')) return http.Response(jsonEncode({'Secret': 's', 'Code': '123456'}), 200);
+            return http.Response(jsonEncode({'Authenticated': false}), 200);
+          }));
+    }
+  });
+
+  testWidgets('R13 Réglages quittés pendant la connexion : elle va au bout ; « Sélection Aura » l\'abandonne', (t) async {
+    _taille(t, const Size(390, 844), 3);
+    for (final abandon in [false, true]) {
+      await http.runWithClient(() async {
+        final etat = await _etat({'accueil_fait': true, 'jf_adresse': 'https://srv/jellyfin'});
+        await t.pumpWidget(PorteeEtat(key: UniqueKey(), etat: etat, child: const MaterialApp(home: Scaffold())));
+        final nav = t.state<NavigatorState>(find.byType(Navigator));
+        nav.push(MaterialPageRoute<void>(builder: (_) => const ReglagesEcran()));
+        await _patienter(t, 1);
+        await _toucher(t, find.text('Ma bibliothèque VJOD'));
+        await _toucher(t, find.text('ME CONNECTER'));
+        if (abandon) {
+          await _toucher(t, find.text('Sélection Aura'));
+        } else {
+          nav.pop();
+        }
+        await _patienter(t, 60);
+        expect(etat.mode, abandon ? ModeJeu.demo : ModeJeu.vjod);
+        expect(t.takeException(), isNull);
+      }, () => MockClient((r) async {
+            if (r.url.path.endsWith('/AuthenticateByName')) return http.Response(jsonEncode({'AccessToken': 'j', 'User': {'Id': 'u1'}}), 200);
+            await Future<void>.delayed(const Duration(seconds: 4));
+            return http.Response(jsonEncode({'Items': <Object>[]}), 200);
+          }));
+    }
+  });
+
+  testWidgets('R69 Bluff : un double OK laisse lire le verdict, un double « Retour au jeu » ne ferme qu\'un écran', (t) async {
+    _taille(t, const Size(960, 540), 2);
+    final etat = await _etat({'accueil_fait': true, 'test_a_faire': true});
+    await t.pumpWidget(PorteeEtat(etat: etat, child: const MaterialApp(home: Scaffold(body: Text('le jeu')))));
+    t.state<NavigatorState>(find.byType(Navigator)).push(MaterialPageRoute<void>(builder: (_) => const PremierSoirEcran(testSeul: true)));
+    await _patienter(t, 1);
+    for (final _ in TestSpectateur.questions) {
+      await _ok(t);
+    }
+    await _patienter(t, 2);
+    await _ok(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.select);
+    await t.pump(const Duration(milliseconds: 150));
+    await t.sendKeyEvent(LogicalKeyboardKey.select);
+    await _patienter(t, 1);
+    _focusSur('RETOUR AU JEU');
+    // Deux appuis dans la même image.
+    final retour = t.widget<AuraBouton>(find.widgetWithText(AuraBouton, 'RETOUR AU JEU')).onPressed!;
+    retour();
+    retour();
+    await _patienter(t, 1);
+    expect(find.text('le jeu'), findsOneWidget);
   });
 }
