@@ -405,28 +405,6 @@ void main() {
     });
   }
 
-  testWidgets('R69 petit téléphone : le bouton entier se voit, et la main s\'ouvre en haut', (t) async {
-    await _vraiesPolices();
-    // Avec et sans les barres d'Android, qui mangent 72 points.
-    for (final (taille, barres) in [
-      for (final h in [640.0, 680.0, 720.0, 760.0, 800.0]) ...[(Size(360, h), false), (Size(360, h), true)],
-    ]) {
-      _taille(t, taille, 2);
-      t.view.padding = barres ? const FakeViewPadding(top: 48, bottom: 96) : FakeViewPadding.zero;
-      t.view.viewPadding = t.view.padding;
-      final etat = await _etat({'accueil_fait': true});
-      await t.pumpWidget(AuraApp(key: UniqueKey(), etat: etat));
-      await _patienter(t);
-      await _toucher(t, find.text('ENTRER DANS LA SALLE'));
-      final bouton = find.widgetWithText(AuraBouton, 'TIRER MES 3 CARTES');
-      final bas = t.getBottomLeft(bouton);
-      expect(find.descendant(of: bouton, matching: find.byType(Text)).hitTestable(), findsOneWidget, reason: '$taille, barres : $barres');
-      expect(bas.dy, lessThanOrEqualTo(t.getRect(find.byType(SingleChildScrollView).first).bottom), reason: '$taille, barres : $barres');
-      await t.tap(bouton);
-      await _patienter(t, 1);
-      if (taille.height >= 800) expect(t.getTopLeft(find.text('CHOISIS TA CARTE !').first).dy, greaterThan(0));
-    }
-  });
 
   testWidgets('R69 sur la télé, la connexion par code se fait toute à la télécommande', (t) async {
     _taille(t, const Size(960, 540), 2);
@@ -571,5 +549,32 @@ void main() {
     retour();
     await _patienter(t, 1);
     expect(find.text('le jeu'), findsOneWidget);
+  });
+
+  group('Avec les vraies polices', () {
+    // Avant le test : chargées en plein dessin, elles laissent une image en attente.
+    setUpAll(_vraiesPolices);
+
+    testWidgets('R69 petit téléphone : le bouton entier se voit, et la main s\'ouvre en haut', (t) async {
+      // Avec et sans les barres d'Android, qui mangent 72 points.
+      for (final (taille, barres) in [
+        for (final h in [640.0, 680.0, 720.0, 760.0, 800.0]) ...[(Size(360, h), false), (Size(360, h), true)],
+      ]) {
+        _taille(t, taille, 2);
+        t.view.padding = barres ? const FakeViewPadding(top: 48, bottom: 96) : FakeViewPadding.zero;
+        t.view.viewPadding = t.view.padding;
+        final etat = await _etat({'accueil_fait': true});
+        await t.pumpWidget(AuraApp(key: UniqueKey(), etat: etat));
+        await _patienter(t);
+        await _toucher(t, find.text('ENTRER DANS LA SALLE'));
+        final bouton = find.widgetWithText(AuraBouton, 'TIRER MES 3 CARTES');
+        final bas = t.getBottomLeft(bouton);
+        expect(find.descendant(of: bouton, matching: find.byType(Text)).hitTestable(), findsOneWidget, reason: '$taille, barres : $barres');
+        expect(bas.dy, lessThanOrEqualTo(t.getRect(find.byType(SingleChildScrollView).first).bottom), reason: '$taille, barres : $barres');
+        await t.tap(bouton);
+        await _patienter(t, 1);
+        if (taille.height >= 800) expect(t.getTopLeft(find.text('CHOISIS TA CARTE !').first).dy, greaterThan(0));
+      }
+    });
   });
 }
