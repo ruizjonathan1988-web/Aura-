@@ -9,14 +9,16 @@ import '../services/premier_soir.dart';
 import '../services/sources.dart';
 import '../theme/aura_theme.dart';
 import '../widgets/aura_widgets.dart';
+import '../widgets/connexion_vjod_vue.dart';
 
-enum _Etape { bienvenue, test, boite, bluff }
+enum _Etape { bienvenue, connexion, test, boite, bluff }
 
-/// Le premier soir, en trois minutes : « Quel spectateur es-tu ? », ta
-/// figurine qui sort de sa boîte, puis un mini-Bluff contre Pop. On repart
-/// en ayant joué, pas seulement choisi.
+/// Le premier soir : « Tu utilises VJOD ? », et les trois premières cartes
+/// arrivent. Le test « Quel spectateur es-tu ? », la figurine qui sort de sa
+/// boîte et le mini-Bluff contre Pop viennent après la première carte jouée.
 ///
-/// Avec [testSeul], seulement le test et la figurine (depuis le Profil).
+/// Avec [testSeul], le test et la figurine (depuis le Profil ou Ce soir),
+/// suivis du Bluff s'il n'a pas encore été joué.
 class PremierSoirEcran extends StatefulWidget {
   const PremierSoirEcran({super.key, this.testSeul = false});
   final bool testSeul;
@@ -54,7 +56,7 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
 
   Future<void> _garderFigurine() async {
     final etat = PorteeEtat.lire(context);
-    if (widget.testSeul) {
+    if (!etat.testAFaire) {
       await etat.choisirProfil(_profil);
       if (mounted) Navigator.of(context).pop();
       return;
@@ -67,7 +69,12 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: _etape != _Etape.connexion,
+      onPopInvokedWithResult: (aQuitte, _) {
+        if (!aQuitte) setState(() => _etape = _Etape.bienvenue);
+      },
+      child: Scaffold(
       body: FondTrame(
         child: SafeArea(
           child: SingleChildScrollView(
@@ -75,22 +82,22 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 560),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  child: KeyedSubtree(
-                    key: ValueKey('$_etape${_reponses.length}'),
-                    child: switch (_etape) {
-                      _Etape.bienvenue => _bienvenue(),
-                      _Etape.test => _question(),
-                      _Etape.boite => _boite(),
-                      _Etape.bluff => _bluffVue(),
-                    },
-                  ),
+                child: EtapeAnimee(
+                  duree: const Duration(milliseconds: 220),
+                  etape: '$_etape${_reponses.length}',
+                  child: switch (_etape) {
+                    _Etape.bienvenue => _bienvenue(),
+                    _Etape.connexion => _connexion(),
+                    _Etape.test => _question(),
+                    _Etape.boite => _boite(),
+                    _Etape.bluff => _bluffVue(),
+                  },
                 ),
               ),
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -102,16 +109,23 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
           const SizedBox(height: 18),
           const PopQuiParle(
             taille: 110,
-            texte: 'Salut, moi, c\'est Pop, le Programmateur. Ici, le dé, c\'est le film. D\'abord, on découvre quel spectateur tu es ; ensuite, on joue. Trois minutes, promis.',
+            texte: 'Salut, moi, c\'est Pop, le Programmateur. Ici, le dé, c\'est le film : je te tends trois cartes, tu en joues une, et ton pion avance. Tu utilises VJOD ?',
           ),
           const SizedBox(height: 24),
-          AuraBouton(libelle: 'C\'est parti !', autofocus: true, onPressed: () => setState(() => _etape = _Etape.test)),
+          AuraBouton(libelle: 'Oui, je me connecte', autofocus: true, onPressed: () => setState(() => _etape = _Etape.connexion)),
           const SizedBox(height: 12),
-          AuraBouton(
-            libelle: 'Passer, je connais le jeu',
-            principal: false,
-            onPressed: () => PorteeEtat.lire(context).terminerAccueil(),
-          ),
+          AuraBouton(libelle: 'Non, montre-moi mes cartes', principal: false, onPressed: () => PorteeEtat.lire(context).terminerAccueil()),
+        ],
+      );
+
+  Widget _connexion() => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const TitreCartoon('Branche tes films', taille: 40),
+          const SizedBox(height: 14),
+          ConnexionVjodVue(avance: false, autofocus: true, onBranche: () => PorteeEtat.lire(context).terminerAccueil()),
+          const SizedBox(height: 14),
+          AuraBouton(libelle: 'Plus tard, montre-moi mes cartes', principal: false, onPressed: () => PorteeEtat.lire(context).terminerAccueil()),
         ],
       );
 
@@ -167,7 +181,7 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
           ]),
         ),
         const SizedBox(height: 18),
-        AuraBouton(libelle: widget.testSeul ? 'Garder cette figurine' : 'Garder et jouer contre Pop', autofocus: true, onPressed: _garderFigurine),
+        AuraBouton(libelle: PorteeEtat.of(context).testAFaire ? 'Garder et jouer contre Pop' : 'Garder cette figurine', autofocus: true, onPressed: _garderFigurine),
         const SizedBox(height: 12),
         if (!estTele(context)) ...[
           AuraBouton(
@@ -241,9 +255,12 @@ class _PremierSoirEcranState extends State<PremierSoirEcran> {
             if (fini) ...[
               const SizedBox(height: 8),
               AuraBouton(
-                libelle: 'Entrer dans le jeu',
+                libelle: 'Retour au jeu',
                 autofocus: true,
-                onPressed: () => PorteeEtat.lire(context).terminerAccueil(profil: _profil, bluffGagne: gagne),
+                onPressed: () async {
+                  await PorteeEtat.lire(context).terminerTest(profil: _profil, bluffGagne: gagne);
+                  if (mounted) Navigator.of(this.context).pop();
+                },
               ),
             ],
           ],

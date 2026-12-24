@@ -2,6 +2,8 @@
 // sur une télé, et on vérifie qu'aucun écran ne plante ni ne déborde.
 // (Un débordement de mise en page fait échouer le test.)
 
+import 'dart:convert';
+
 import 'package:aura/app.dart';
 import 'package:aura/models/modeles.dart';
 import 'package:aura/screens/revelation.dart';
@@ -12,6 +14,7 @@ import 'package:aura/theme/aura_theme.dart';
 import 'package:aura/widgets/aura_widgets.dart';
 import 'package:aura/services/premier_soir.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -72,15 +75,17 @@ void main() {
         expect(t.takeException(), isNull);
       });
 
-      testWidgets('ouverture, premier soir passé, puis tous les onglets', (t) async {
+      testWidgets('R69 ouverture, première main tout de suite, puis tous les onglets', (t) async {
         _taille(t, taille, densite);
         final etat = await _etat();
         await t.pumpWidget(AuraApp(etat: etat));
         await _patienter(t);
         await _toucher(t, find.text('ENTRER DANS LA SALLE'));
         expect(find.text('BIENVENUE DANS AURA !'), findsWidgets);
-        await _toucher(t, find.text('PASSER, JE CONNAIS LE JEU'));
+        await _toucher(t, find.text('NON, MONTRE-MOI MES CARTES'));
         expect(etat.accueilFait, isTrue);
+        await _patienter(t, 1);
+        expect(find.text('CHOISIS TA CARTE !'), findsWidgets, reason: 'les trois cartes sont là, sans rien toucher de plus');
         for (final onglet in ['MA SAISON', 'LA SEMAINE', 'ENSEMBLE', 'CE SOIR']) {
           await _toucher(t, find.text(onglet));
           expect(t.takeException(), isNull, reason: onglet);
@@ -111,27 +116,125 @@ void main() {
         expect(etat.enCours, isEmpty);
       });
 
-      testWidgets('le premier soir en entier : test, figurine, Bluff', (t) async {
+      testWidgets('R69 le premier soir en entier : carte, puis test, figurine et Bluff', (t) async {
         _taille(t, taille, densite);
         final etat = await _etat();
         await t.pumpWidget(AuraApp(etat: etat));
         await _patienter(t);
         await _toucher(t, find.text('ENTRER DANS LA SALLE'));
-        await _toucher(t, find.text('C\'EST PARTI !'));
+        await _toucher(t, find.text('NON, MONTRE-MOI MES CARTES'));
+        await _patienter(t, 1);
+        expect(find.text('QUEL SPECTATEUR ES-TU ?'), findsNothing);
+        await _toucher(t, find.text('JOUER CETTE CARTE !'));
+        await _toucher(t, find.text('C\'EST PARTI, JE LE REGARDE'));
+        await _toucher(t, find.text('Faire le test'));
+        await _patienter(t, 1);
         for (final q in TestSpectateur.questions) {
           await _toucher(t, find.text(q.reponses.first.$1));
         }
         await _patienter(t, 2);
-        expect(etat.accueilFait, isFalse);
         await _toucher(t, find.text('GARDER ET JOUER CONTRE POP'));
         await _patienter(t, 2);
-        // Le Bluff : on choisit le premier synopsis, puis on entre dans le jeu.
+        // Le Bluff : on choisit le premier synopsis, puis on revient au jeu.
         final faux = BluffDePop.fauxDePop.firstWhere((f) => find.text(f).evaluate().isNotEmpty);
         await _toucher(t, find.text(faux));
-        await _toucher(t, find.text('ENTRER DANS LE JEU'));
-        expect(etat.accueilFait, isTrue);
+        await _toucher(t, find.text('RETOUR AU JEU'));
+        await _patienter(t, 1);
+        expect(etat.testAFaire, isFalse);
+        expect(find.text('Faire le test'), findsNothing);
+        expect(find.text('VALIDER ET AVANCER MON PION'), findsOneWidget, reason: 'la soirée reprend où elle en était');
         expect(t.takeException(), isNull);
+      });
+
+      testWidgets('R69 à l\'accueil, un code VJOD accepté mène aux cartes ; un échec se dit', (t) async {
+        _taille(t, taille, densite);
+        var panne = true;
+        await http.runWithClient(() async {
+          final etat = await _etat({'jf_adresse': 'https://srv/jellyfin'});
+          await t.pumpWidget(AuraApp(etat: etat));
+          await _patienter(t);
+          await _toucher(t, find.text('ENTRER DANS LA SALLE'));
+          await _toucher(t, find.text('OUI, JE ME CONNECTE'));
+          await _toucher(t, find.text('Avec un code'));
+          await _toucher(t, find.text('AFFICHER MON CODE'));
+          expect(find.text('123456'), findsOneWidget);
+          await _patienter(t, 4);
+          expect(find.textContaining('refusé la connexion'), findsOneWidget, reason: 'code accepté mais connexion refusée : pas de silence');
+          expect(etat.accueilFait, isFalse);
+          panne = false;
+          await _toucher(t, find.text('AFFICHER MON CODE'));
+          await _patienter(t, 5);
+          expect(etat.mode, ModeJeu.vjod);
+          expect(etat.accueilFait, isTrue);
+          expect(find.text('CHOISIS TA CARTE !'), findsWidgets);
+          expect(t.takeException(), isNull);
+        }, () => MockClient((r) async {
+              final p = r.url.path;
+              Object? j;
+              if (p.endsWith('/QuickConnect/Initiate')) j = {'Secret': 's', 'Code': '123456'};
+              if (p.endsWith('/QuickConnect/Connect')) j = {'Authenticated': true};
+              if (p.endsWith('/AuthenticateWithQuickConnect') && !panne) j = {'AccessToken': 'j', 'User': {'Id': 'u1'}};
+              if (p.endsWith('/Users/u1/Items')) {
+                j = {
+                  'Items': [
+                    for (var i = 0; i < 12; i++)
+                      {'Id': 'f$i', 'Name': 'Film $i', 'ProductionYear': 1960 + 5 * i, 'RunTimeTicks': 66000000000, 'CommunityRating': 8.0, 'Genres': ['Comedy'], 'ProductionLocations': ['France']},
+                  ],
+                };
+              }
+              return j == null ? http.Response('', 500) : http.Response(jsonEncode(j), 200);
+            }));
+      });
+
+      testWidgets('R69 le bouton qui tire les cartes se voit sans défiler', (t) async {
+        _taille(t, taille, densite);
+        for (final reglages in <Map<String, Object>>[{}, {'tout_ouvert': true}]) {
+          final etat = await _etat({'accueil_fait': true, ...reglages});
+          await t.pumpWidget(AuraApp(key: UniqueKey(), etat: etat));
+          await _patienter(t);
+          await _toucher(t, find.text('ENTRER DANS LA SALLE'));
+          await _patienter(t, 1);
+          expect(find.text('TIRER MES 3 CARTES').hitTestable(), findsOneWidget, reason: '$reglages');
+        }
+      });
+
+      testWidgets('R10 à la télécommande : le focus est posé et visible à chaque étape', (t) async {
+        _taille(t, taille, densite);
+        final etat = await _etat();
+        await t.pumpWidget(AuraApp(etat: etat));
         await _patienter(t);
+        await _toucher(t, find.text('ENTRER DANS LA SALLE'));
+
+        /// Le bouton qui a le focus, et qui se voit à l'écran.
+        void focusSur(String libelle) {
+          final foyer = FocusManager.instance.primaryFocus!.context!;
+          final cible = find.descendant(of: find.byElementPredicate((e) => e == foyer), matching: find.text(libelle));
+          expect(cible, findsWidgets, reason: 'focus attendu sur « $libelle »');
+          expect(cible.first.hitTestable(), findsOneWidget, reason: '« $libelle » est hors de l\'écran');
+        }
+
+        Future<void> ok() async {
+          await t.sendKeyEvent(LogicalKeyboardKey.select);
+          await _patienter(t, 2);
+        }
+
+        focusSur('OUI, JE ME CONNECTE');
+        await ok();
+        focusSur('Avec un code');
+        await t.binding.handlePopRoute();
+        await _patienter(t, 1);
+        focusSur('OUI, JE ME CONNECTE');
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await ok();
+        expect(find.text('CHOISIS TA CARTE !'), findsWidgets);
+        await ok(); // la carte du dessus, sans toucher une flèche
+        focusSur('4');
+        for (var i = 0; i < 4 && find.text('Faire le test').evaluate().isEmpty; i++) {
+          await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await t.pump();
+          if (FocusManager.instance.primaryFocus!.context!.findAncestorWidgetOfExactType<AuraBouton>()?.libelle.startsWith('C\'est parti') ?? false) await ok();
+        }
+        focusSur('Faire le test');
       });
 
       testWidgets('la Révélation du dimanche se déroule jusqu\'au bout', (t) async {

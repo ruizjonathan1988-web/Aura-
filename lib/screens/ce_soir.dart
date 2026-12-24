@@ -18,6 +18,7 @@ import '../services/collection.dart';
 import '../services/deblocage.dart';
 import 'generique.dart';
 import 'juste_un_film.dart';
+import 'premier_soir.dart';
 import 'reglages.dart';
 import 'soiree.dart';
 import 'deck.dart';
@@ -63,6 +64,19 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
     super.dispose();
   }
 
+  /// Au sortir de l'accueil, la première main arrive toute seule.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final etat = PorteeEtat.lire(context);
+    if (!etat.premiereMain) return;
+    etat.premiereMain = false;
+    _emotion = Emotion.rire;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _tirer(etat);
+    });
+  }
+
   Future<void> _tirer(EtatJeu etat) async {
     setState(() {
       _chargement = true;
@@ -83,6 +97,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
         revoir: pouvoir.revoir,
       );
       if (etat.niveauImpose != null && tirage.cartes.isNotEmpty) await etat.oublierNiveauImpose();
+      if (!mounted) return;
       setState(() {
         _cartes = tirage.cartes;
         _choisie = 0;
@@ -94,9 +109,9 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
         }
       });
     } on ErreurSource catch (e) {
-      setState(() => _message = e.message);
+      if (mounted) setState(() => _message = e.message);
     } catch (_) {
-      setState(() => _message = 'Impossible de joindre ta bibliothèque. Vérifie l\'adresse dans les réglages.');
+      if (mounted) setState(() => _message = 'Impossible de joindre ta bibliothèque. Vérifie l\'adresse dans les réglages.');
     } finally {
       if (mounted) setState(() => _chargement = false);
     }
@@ -139,17 +154,15 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: (_etape == _Etape.envie || _etape == _Etape.cartes) && estTele(context) ? 1180 : 560),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            child: KeyedSubtree(
-              key: ValueKey(_etape),
-              child: switch (_etape) {
-                _Etape.envie => _envie(etat),
-                _Etape.cartes => _main(),
-                _Etape.pronostic => _pronosticVue(),
-                _Etape.billet => _billet(etat),
-              },
-            ),
+          child: EtapeAnimee(
+            duree: const Duration(milliseconds: 220),
+            etape: _etape,
+            child: switch (_etape) {
+              _Etape.envie => _envie(etat),
+              _Etape.cartes => _main(),
+              _Etape.pronostic => _pronosticVue(),
+              _Etape.billet => _billet(etat),
+            },
           ),
         ),
       ),
@@ -171,6 +184,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
         _ANoter(billet: etat.billetANoter!)
       else if (etat.enCoursAVoir.isNotEmpty)
         _AlorsCeFilm(seance: etat.enCoursAVoir.first),
+      if (etat.testAProposer) _PremierTest(etat: etat),
       if (etat.soucisVerification != null) _SouciVerification(message: etat.soucisVerification!),
     ];
     final generique = etat.generiqueAVoir;
@@ -208,12 +222,13 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
         ),
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SizedBox(
-            height: 150,
+            // Sur la télé, chaque ligne compte : le bouton doit tenir dans l'écran.
+            height: estTele(context) ? 52 : 96,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
                 const Padding(
-                  padding: EdgeInsets.only(right: 120, top: 16),
+                  padding: EdgeInsets.only(right: 96, top: 6),
                   child: TitreCartoon('Envie de quoi ce soir\u00a0?', taille: 34),
                 ),
                 Positioned(
@@ -221,7 +236,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
                   top: -6,
                   child: Transform.rotate(
                     angle: 0.1,
-                    child: Image.asset('assets/marque/pop.png', height: 150, semanticLabel: 'Pop, la mascotte VJOD'),
+                    child: Image.asset('assets/marque/pop.png', height: estTele(context) ? 64 : 104, semanticLabel: 'Pop, la mascotte VJOD'),
                   ),
                 ),
               ],
@@ -241,7 +256,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
                 ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
           Panneau(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -252,11 +267,24 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
                   for (final d in Duree.values)
                     Pastille(libelle: d.libelle, choisie: d == _duree, onTap: () => setState(() => _duree = d)),
                 ]),
-                const SizedBox(height: 12),
-                Text('Les cartes viennent de ${etat.source.nom}. Uniquement des films notés 3 étoiles ou plus.',
-                    style: AuraTexte.corps(13, couleur: AuraCouleurs.texteDoux)),
               ],
             ),
+          ),
+          if (_message != null) ...[
+            const SizedBox(height: 14),
+            Panneau(couleur: AuraCouleurs.jaune, child: Text(_message!, style: AuraTexte.corps(14, poids: FontWeight.w900))),
+          ],
+          const SizedBox(height: 14),
+          AuraBouton(
+            libelle: _chargement
+                ? 'Pop mélange les cartes…'
+                : 'Tirer mes ${etat.pouvoirArme && Pouvoirs.moment(etat.profil) == MomentPouvoir.tirage ? Pouvoirs.cartesAuTirage(etat.profil) : 3} cartes',
+            onPressed: _chargement ? null : () => _tirer(etat),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${etat.ouvert(Etape.niveaux) ? 'Niveau ${etat.niveauImpose ?? _niveau ?? etat.niveauPropose}, à changer plus bas. ' : ''}Les cartes viennent de ${etat.source.nom}. Uniquement des films notés 3 étoiles ou plus.',
+            style: AuraTexte.corps(13, couleur: AuraCouleurs.creme),
           ),
           const SizedBox(height: 18),
           if (etat.ouvert(Etape.niveaux)) _combien(etat),
@@ -264,17 +292,6 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
             const SizedBox(height: 14),
             _pouvoir(etat),
           ],
-          if (_message != null) ...[
-            const SizedBox(height: 14),
-            Panneau(couleur: AuraCouleurs.jaune, child: Text(_message!, style: AuraTexte.corps(14, poids: FontWeight.w900))),
-          ],
-          const SizedBox(height: 20),
-          AuraBouton(
-            libelle: _chargement
-                ? 'Pop mélange les cartes…'
-                : 'Tirer mes ${etat.pouvoirArme && Pouvoirs.moment(etat.profil) == MomentPouvoir.tirage ? Pouvoirs.cartesAuTirage(etat.profil) : 3} cartes',
-            onPressed: _chargement ? null : () => _tirer(etat),
-          ),
           const SizedBox(height: 12),
           ChoixLarge(
             libelle: 'PAS ENVIE DE JOUER ? · Juste un film : trois idées, à changer autant que tu veux, sans compter pour le plateau.',
@@ -556,6 +573,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
       children: [
         const TitreCartoon('Alors, ce film ?', taille: 40),
         const SizedBox(height: 16),
+        if (etat.testAProposer) ...[_PremierTest(etat: etat, autofocus: true), const SizedBox(height: 18)],
         Transform.rotate(
           angle: 0.02,
           child: Container(
@@ -616,7 +634,7 @@ class _CeSoirEcranState extends State<CeSoirEcran> {
           ),
         ),
         const SizedBox(height: 18),
-        AuraBouton(libelle: 'Valider et avancer mon pion', autofocus: true, onPressed: () => _valider(etat)),
+        AuraBouton(libelle: 'Valider et avancer mon pion', autofocus: !etat.testAProposer, onPressed: () => _valider(etat)),
         const SizedBox(height: 12),
         AuraBouton(libelle: 'Finalement, je ne l\'ai pas vu', principal: false, onPressed: () => setState(() => _etape = _Etape.cartes)),
       ],
@@ -693,6 +711,34 @@ class _AlorsCeFilm extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Le test et le Bluff du premier soir, une fois la première carte jouée (R11).
+class _PremierTest extends StatelessWidget {
+  const _PremierTest({required this.etat, this.autofocus = false});
+  final EtatJeu etat;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context) => Panneau(
+        couleur: AuraCouleurs.rose,
+        inclinaison: 0.01,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('QUEL SPECTATEUR ES-TU ?', style: AuraTexte.titre(20)),
+          const SizedBox(height: 4),
+          Text('Six questions pour gagner ta figurine, puis un Bluff contre Pop : un Joker à la clé.', style: AuraTexte.corps(14)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            Pastille(
+              libelle: 'Faire le test',
+              choisie: true,
+              autofocus: autofocus,
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PremierSoirEcran(testSeul: true))),
+            ),
+            Pastille(libelle: 'Non merci', choisie: false, onTap: etat.terminerTest),
+          ]),
+        ]),
+      );
 }
 
 /// Le serveur refuse ou ne répond pas : Aura le dit, au lieu de laisser

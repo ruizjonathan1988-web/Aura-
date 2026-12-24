@@ -602,17 +602,35 @@ void main() {
       expect(BluffDePop.premierePhrase(null), '');
     });
 
+    test('R69 les cartes d\'abord : le test se propose après la première carte, une seule fois', () async {
+      final e = await _etat();
+      await e.terminerAccueil();
+      expect(e.accueilFait, isTrue);
+      expect(e.premiereMain, isTrue);
+      expect(e.testAProposer, isFalse);
+      await e.commencerSeance(_carte('a'), pronostic: 3);
+      expect(e.testAProposer, isTrue);
+      final relu = await _etatDepuis(e);
+      expect(relu.testAProposer, isTrue, reason: 'même après avoir fermé Aura');
+      expect(relu.premiereMain, isFalse);
+      await relu.terminerTest(profil: Profil.critique, bluffGagne: true);
+      expect(relu.testAFaire, isFalse);
+      // Un joueur d'avant, qui a déjà fait (ou passé) l'accueil, n'est pas dérangé.
+      final ancien = await _etat({'accueil_fait': true});
+      await ancien.commencerSeance(_carte('a'), pronostic: 3);
+      expect(ancien.testAProposer, isFalse);
+    });
+
     test('R11 le Joker du Bluff : +1 case une seule fois, sans dépasser 3 par jour', () async {
       final e = await _etat();
-      await e.terminerAccueil(profil: Profil.critique, bluffGagne: true);
-      expect(e.accueilFait, isTrue);
+      await e.terminerTest(profil: Profil.critique, bluffGagne: true);
       expect(e.profil, Profil.critique);
       expect(await e.validerSeance(_carte('a', type: TypeCarte.envie, cases: 1), pronostic: 3), 2);
       expect(e.jokerBluff, isFalse);
       expect(await e.validerSeance(_carte('b', type: TypeCarte.envie, cases: 1), pronostic: 3), 1);
 
       final f = await _etat();
-      await f.terminerAccueil(bluffGagne: true);
+      await f.terminerTest(bluffGagne: true);
       expect(await f.validerSeance(_carte('c'), pronostic: 3), 3, reason: 'le Joker ne fait pas sauter le plafond');
     });
   });

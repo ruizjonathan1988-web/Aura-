@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -755,3 +756,55 @@ bool estTele(BuildContext context) => estLargeurTele(MediaQuery.sizeOf(context).
 
 /// À partir de cette largeur, Aura se comporte en appli de télé.
 bool estLargeurTele(double largeur) => largeur >= 900;
+
+/// Des écrans qui se remplacent sur place, dans une page qui défile. Celui qui
+/// part lâche le focus, sinon Flutter ignore l'`autofocus` du suivant et la
+/// télécommande n'a plus de bouton sous OK (R10). Le nouveau s'ouvre en haut
+/// de la page, ou plus bas si c'est là qu'est le bouton choisi.
+class EtapeAnimee extends StatefulWidget {
+  const EtapeAnimee({super.key, required this.etape, required this.duree, required this.child});
+
+  /// Change à chaque nouvel écran.
+  final Object etape;
+  final Duration duree;
+  final Widget child;
+
+  @override
+  State<EtapeAnimee> createState() => _EtapeAnimeeState();
+}
+
+class _EtapeAnimeeState extends State<EtapeAnimee> {
+  final _foyer = FocusNode(canRequestFocus: false, skipTraversal: true, debugLabel: 'EtapeAnimee');
+
+  @override
+  void didUpdateWidget(EtapeAnimee ancien) {
+    super.didUpdateWidget(ancien);
+    if (ancien.etape == widget.etape) return;
+    if (_foyer.hasFocus) FocusManager.instance.primaryFocus?.unfocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.maybeOf(context)?.position.jumpTo(0);
+      // Flutter pose l'autofocus juste après l'image : on regarde ensuite.
+      scheduleMicrotask(() {
+        final choisi = FocusManager.instance.primaryFocus?.context;
+        if (!mounted || !_foyer.hasFocus || choisi == null) return;
+        Scrollable.ensureVisible(choisi, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _foyer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+        focusNode: _foyer,
+        child: AnimatedSwitcher(
+          duration: widget.duree,
+          child: KeyedSubtree(key: ValueKey(widget.etape), child: widget.child),
+        ),
+      );
+}
